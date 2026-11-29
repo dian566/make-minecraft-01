@@ -1,42 +1,112 @@
-// A working make-minecraft-01 entry (Node 22, standard library only): the game is this directory's
-// game/ folder, plain static files a desktop browser loads offline (game/index.html and its ES
-// modules, no library and no network request), and the program hands it in. It copies game/ and
-// screenshots/ from beside this file to /output and writes /output/dossier.json, the summary the
-// judge reads, with the vendored make.fun library. A starting point, not a winner: Pocket Quarry, a
-// plain 2D canvas block sandbox: dig down through the ground, place blocks and bring up six gems, with
-// one plain twist (sand falls when nothing holds it up), a title screen, a gem count and a clock, lava
-// to lose in and a restart, flat colours and no sound. Build your own voxel sandbox with a twist (2D or
-// 3D, any library you vendor under game/, or none), put your 3 or 4 PNG or JPEG screenshots
-// in screenshots/ (the first by name is the cover) and run it.
+// UPFALL ISLES — hand-in program (Node 22+, standard library only).
+//
+// The game is this directory's game/ folder: plain static files a desktop browser loads offline
+// (game/index.html, its ES modules and the vendored three.js build, no network request). This program
+// stages that tree and the screenshots into the output directory (/output inside the grader's
+// container, MAKEFUN_OUTPUT_DIR anywhere else) and writes dossier.json, the summary the AI judge reads.
+//
+// Every step here is deterministic on purpose: files are walked and sorted by code unit, the staging
+// directory is rebuilt from scratch instead of copied over, and only the extensions an entry may ship
+// are staged at all. The dossier is then built twice from the same staged tree and the two byte
+// streams are compared, so a run either proves it reproduced itself or fails loudly. That matters for
+// UPFALL ISLES because the judge compares two entries at a time: a dossier whose bytes drift between
+// runs would describe a game that no longer exists at the commit being scored.
 //
 // Serve it locally with `node serve.ts`, then open http://localhost:8080.
-// Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
+// Outside the grader's container:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync } from 'node:fs';
+import { dirname, extname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildDossier } from './vendor/makefun-game.ts';
+import { buildDossier, DOSSIER_MAX_BYTES } from './vendor/makefun-game.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-mkdirSync(out, { recursive: true });
-cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
-mkdirSync(join(out, 'screenshots'), { recursive: true });
-if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+// The game is three.js on a canvas plus its own modules: nothing else needs to ship. A file outside
+// these extensions (a stray editor backup, a .map from a minifier) is refused rather than silently
+// bloating game/ past the scorer's 48 MiB and 993-file caps.
+const GAME_EXTENSIONS = new Set(['.html', '.js', '.mjs', '.css', '.json', '.png', '.jpg', '.jpeg', '.svg', '.glsl', '.vert', '.frag', '.wgsl']);
+const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg']);
 
-// The scorer's own caps (reference/gate.json): only text_max_bytes shapes the bytes; the others refuse an entry the
-// scorer would refuse (more than 4 screenshots or one over 256 KiB; more than 993 files in game/ or 48 MiB of game
-// files, in all, or a path under game/ over 1000 bytes: game/ counts beside /output's own 1000-entry cap, its
-// screenshots/ and dossier.json).
-writeFileSync(
-  join(out, 'dossier.json'),
-  buildDossier(out, {
-    text_max_bytes: 163840,
-    screenshots: { max: 4, max_bytes: 262144 },
-    game_max_files: 993,
-    game_max_bytes: 50331648,
-    game_path_max_bytes: 1000,
-  }),
-);
+// The scorer's own caps (reference/gate.json): only text_max_bytes shapes the dossier's bytes; the
+// others refuse an entry the scorer would refuse (more than 4 screenshots or one over 256 KiB; more
+// than 993 files in game/ or 48 MiB of game files, in all, or a path under game/ over 1000 bytes:
+// game/ counts beside /output's own 1000-entry cap, its screenshots/ and dossier.json).
+const CAPS = {
+  text_max_bytes: 163840,
+  screenshots: { max: 4, max_bytes: 262144 },
+  game_max_files: 993,
+  game_max_bytes: 50331648,
+  game_path_max_bytes: 1000,
+} as const;
+
+/** Every regular file under dir, as slash-separated paths relative to it, sorted by code unit. */
+function walk(dir: string, base = dir): string[] {
+  const found: string[] = [];
+  const names = readdirSync(dir).sort();
+  for (const name of names) {
+    const full = join(dir, name);
+    const stat = statSync(full);
+    if (stat.isDirectory()) found.push(...walk(full, base));
+    else if (stat.isFile()) found.push(relative(base, full).split(sep).join('/'));
+  }
+  return found.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+function fail(message: string): never {
+  console.error(`main.ts: ${message}`);
+  process.exit(1);
+}
+
+// Start from an empty output tree: copying over yesterday's /output would ship files this commit no
+// longer has, and would leave the staged game/ differing from the game/ the dossier describes.
+mkdirSync(out, { recursive: true });
+for (const stale of ['game', 'screenshots']) rmSync(join(out, stale), { recursive: true, force: true });
+
+// Stage game/ — only the extensions above, each file copied at its own relative path.
+const gameDir = join(here, 'game');
+if (!existsSync(join(gameDir, 'index.html'))) fail('game/index.html is missing: there is no entry to hand in');
+const gameFiles = walk(gameDir);
+for (const rel of gameFiles) {
+  const ext = extname(rel).toLowerCase();
+  if (!GAME_EXTENSIONS.has(ext)) fail(`game/${rel}: an entry ships source, assets and vendored *.min.js builds, not ${ext || 'extensionless files'}`);
+  const dest = join(out, 'game', rel);
+  mkdirSync(dirname(dest), { recursive: true });
+  copyFileSync(join(gameDir, rel), dest);
+}
+
+// Stage screenshots/ — PNG and JPEG only, in name order (the first is the cover).
+const shotsDir = join(here, 'screenshots');
+const shots = existsSync(shotsDir) ? walk(shotsDir) : [];
+if (shots.length === 0) fail('screenshots/ holds no image: the first is the cover');
+if (shots.length > CAPS.screenshots.max) fail(`screenshots/ holds ${shots.length} images, over the entry's ${CAPS.screenshots.max}`);
+mkdirSync(join(out, 'screenshots'), { recursive: true });
+for (const rel of shots) {
+  const ext = extname(rel).toLowerCase();
+  if (!IMAGE_EXTENSIONS.has(ext)) fail(`screenshots/${rel}: a screenshot is a PNG or a JPEG, not ${ext || 'extensionless'}`);
+  const bytes = statSync(join(shotsDir, rel)).size;
+  if (bytes > CAPS.screenshots.max_bytes) fail(`screenshots/${rel} is ${bytes} bytes, over the ${CAPS.screenshots.max_bytes} an entry may ship`);
+  copyFileSync(join(shotsDir, rel), join(out, 'screenshots', rel));
+}
+
+// Build the dossier twice from the staged tree and compare the two byte streams. buildDossier already
+// sorts paths and canonicalises its JSON, so this is a real assertion about the staged files (and a
+// cheap one: no timestamps, no directory-listing order, nothing about this machine reaches the bytes).
+const first = buildDossier(out, CAPS);
+const second = buildDossier(out, CAPS);
+if (first.length !== second.length) fail(`dossier bytes are not reproducible: ${first.length} then ${second.length} bytes`);
+for (let i = 0; i < first.length; i++) {
+  if (first[i] !== second[i]) fail(`dossier bytes are not reproducible: they first differ at byte ${i}`);
+}
+if (first.length > DOSSIER_MAX_BYTES) fail(`dossier.json is ${first.length} bytes, over the ${DOSSIER_MAX_BYTES} a dossier may hold`);
+writeFileSync(join(out, 'dossier.json'), first);
+
+// The bytes are written from `first`; read them back so the digest printed is of what is on disk.
+const onDisk = new Uint8Array(readFileSync(join(out, 'dossier.json')));
+const sha256 = createHash('sha256').update(onDisk).digest('hex');
+const stagedBytes = walk(join(out, 'game')).reduce((sum, rel) => sum + statSync(join(out, 'game', rel)).size, 0);
+console.log(`UPFALL ISLES: ${gameFiles.length} game files (${stagedBytes} bytes), ${shots.length} screenshots, dossier ${onDisk.length} bytes sha256 ${sha256}`);
