@@ -1,37 +1,88 @@
-// Seeds go through a 32-bit avalanche step before the LCG, because our callers seed with small,
-// neighbouring integers (noise2 hashes a block column into one), and a raw LCG answers those with
-// first draws that climb in lockstep: neighbouring columns would then share their noise value and the
-// terrain shows it as a staircase. The mixer is the finalizer from MurmurHash3.
+// UPFALL ISLES — deterministic noise.
+//
+// Terrain, textures and shard placement all come out of these helpers, so a seed has to
+// mean the same thing on every machine and every run: no Math.random anywhere in the
+// world. The mixer is MurmurHash3's finalizer, which is cheap and avalanches hard enough
+// that seed 7 and seed 8 share no visible terrain.
+
+const UINT32 = 4294967296;
+
+/**
+ * MurmurHash3 finalizer. Scrambles an integer seed into a well-spread 32-bit value, so
+ * neighbouring seeds do not produce neighbouring worlds.
+ */
 export function seedMix(seed) {
   let h = (seed >>> 0) || 1;
-  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0;
-  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
-  return (h ^ (h >>> 16)) >>> 0 || 1;
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+  return (h >>> 0) || 1;
 }
+
+/**
+ * A linear congruential generator (the Numerical Recipes constants) seeded through
+ * seedMix. Returns a function that yields the next draw in [0, 1).
+ */
 export function makeRng(seed) {
-  let s = seedMix(seed);
-  return function rng() {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return s / 4294967296;
+  let state = seedMix(seed);
+  return function next() {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / UINT32;
   };
 }
+
+/**
+ * Value noise for a column: hash the integer column into one LCG draw and map it onto
+ * [-1, 1]. `seed` defaults to 1 so a quick call needs no bookkeeping.
+ */
 export function noise2(x, z, seed = 1) {
-  const r = makeRng((Math.floor(x * 97 + z * 131 + seed * 997) >>> 0));
-  return r() * 2 - 1;
+  const column = Math.floor(x * 97 + z * 131 + seed * 997) >>> 0;
+  const draw = makeRng(column)();
+  return draw * 2 - 1;
 }
+
+/** Smoothstep: flat at both ends, steep in the middle, so islands have soft shoulders. */
+function smoothstep(t) {
+  return t * t * (3 - 2 * t);
+}
+
+/** Bilinear interpolation of the four noise2 corners, blended with smoothstep on each axis. */
 export function smoothNoise(x, z, seed) {
-  const ix = Math.floor(x), iz = Math.floor(z);
-  const fx = x - ix, fz = z - iz;
-  const a = noise2(ix, iz, seed);
-  const b = noise2(ix + 1, iz, seed);
-  const c = noise2(ix, iz + 1, seed);
-  const d = noise2(ix + 1, iz + 1, seed);
-  const ux = fx * fx * (3 - 2 * fx);
-  const uz = fz * fz * (3 - 2 * fz);
-  return a * (1 - ux) * (1 - uz) + b * ux * (1 - uz) + c * (1 - ux) * uz + d * ux * uz;
+  const x0 = Math.floor(x);
+  const z0 = Math.floor(z);
+  const fx = smoothstep(x - x0);
+  const fz = smoothstep(z - z0);
+
+  const a = noise2(x0, z0, seed);
+  const b = noise2(x0 + 1, z0, seed);
+  const c = noise2(x0, z0 + 1, seed);
+  const d = noise2(x0 + 1, z0 + 1, seed);
+
+  const top = a + (b - a) * fx;
+  const bottom = c + (d - c) * fx;
+  return top + (bottom - top) * fz;
 }
-export function fbm(x, z, seed, oct = 3) {
-  let v = 0, a = 1, f = 1, max = 0;
-  for (let i = 0; i < oct; i++) { v += smoothNoise(x * f, z * f, seed + i * 17) * a; max += a; a *= 0.5; f *= 2; }
-  return v / max;
+
+/**
+ * Fractal Brownian motion: `octaves` layers of smoothNoise, each at double the frequency
+ * and half the amplitude of the one before, offset to its own seed. Normalised by the
+ * total amplitude so the result stays in [-1, 1] whatever the octave count.
+ */
+export function fbm(x, z, seed, octaves = 3) {
+  let total = 0;
+  let amplitude = 1;
+  let frequency = 1;
+  let amplitudeSum = 0;
+
+  for (let octave = 0; octave < octaves; octave++) {
+    const octaveSeed = seed + octave * 17;
+    total += smoothNoise(x * frequency, z * frequency, octaveSeed) * amplitude;
+    amplitudeSum += amplitude;
+    amplitude *= 0.5;
+    frequency *= 2;
+  }
+
+  return amplitudeSum === 0 ? 0 : total / amplitudeSum;
 }
