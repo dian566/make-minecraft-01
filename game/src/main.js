@@ -674,6 +674,7 @@ function update() {
   // mining
   if (leftHeld) {
     const t = getTarget();
+    window.__lastTarget = t;
     if (t && world.get(t.x, t.y, t.z) !== BLOCK.BEACON) {
       if (!mineTarget || mineTarget.x !== t.x || mineTarget.y !== t.y || mineTarget.z !== t.z) {
         mineTarget = t;
@@ -836,10 +837,8 @@ window.addEventListener('resize', () => {
 
 requestAnimationFrame(update);
 
-// expose hooks
-Object.defineProperty(window, '__upfall', {
-  get() { return { mode, shards: shardsCollected, gravity: player.flipped ? 'up' : 'down', tide: tideLevel, tilt }; }
-});
+// expose hooks (mutable object already created)
+// (no defineProperty; keep it writable for QA/updates)
 
 // global error guard
 window.addEventListener('error', (e) => { console.error(e.message); });
