@@ -1,43 +1,42 @@
-// Every tuning number of Pocket Quarry in one place: the world's size, the blocks, the player's
-// body and speed, and how far it reaches. Tiles are the unit of length; seconds the unit of time.
-
-/** The fixed simulation step, in seconds. */
-export const STEP = 1 / 60;
-/** The drawing surface, in pixels; the canvas is scaled to the window. */
-export const VIEW = { width: 1280, height: 720 };
-/** One tile on screen, in pixels. */
-export const TILE = 32;
-/** The world, in tiles. */
-export const WORLD = { width: 72, height: 44, surface: 14 };
-/** How many gems a world hides, and how many lava pools lie at its bottom. */
-export const GEMS = 6;
-export const LAVA_POOLS = 4;
-/** Every this many seconds each loose block with air under it falls one tile: the twist. */
-export const FALL_EVERY = 0.12;
-
-export const AIR = 0;
-export const GRASS = 1;
-export const DIRT = 2;
-export const STONE = 3;
-export const SAND = 4;
-export const GEM = 5;
-export const LAVA = 6;
-export const BEDROCK = 7;
-
-/** Each block kind: its name, its flat colour, whether it is solid, and whether it falls when nothing holds it. */
-export const BLOCKS = [
-  { name: 'Air', color: null, solid: false, loose: false },
-  { name: 'Grass', color: '#4f9a3a', solid: true, loose: false },
-  { name: 'Dirt', color: '#8a5a36', solid: true, loose: false },
-  { name: 'Stone', color: '#7b7f87', solid: true, loose: false },
-  { name: 'Sand', color: '#d8c27a', solid: true, loose: true },
-  { name: 'Gem', color: '#43d1e0', solid: true, loose: false },
-  { name: 'Lava', color: '#e2541c', solid: false, loose: false },
-  { name: 'Bedrock', color: '#2c2d33', solid: true, loose: false },
+// UPFALL ISLES — tuning constants (keep tweaks here, not scattered).
+export const GRAVITY = 15;
+export const JUMP_SPEED = 6.2;
+export const MOVE_SPEED = 5.0;
+export const PLAYER_HEIGHT = 1.72;
+export const PLAYER_RADIUS = 0.34;
+export const REACH = 6.0;
+export const COYOTE = 0.15;
+export const JUMP_BUFFER = 0.15;
+export const FLIP_DURATION = 0.6;
+export const FLIP_COOLDOWN = 3.0;
+export const TIDE_CYCLE = 90.0;
+export const ISLANDS = [
+  { id: 'hero', name: 'Hero Isle', pos: { x: 0, y: 0, z: 0 }, radius: 13, height: 7 },
+  { id: 'east', name: 'East Isle', pos: { x: 42, y: 6, z: 12 }, radius: 9, height: 6 },
+  { id: 'north', name: 'North Isle', pos: { x: -34, y: 9, z: -26 }, radius: 8, height: 5 },
+  { id: 'far', name: 'Far Isle', pos: { x: 4, y: 14, z: 48 }, radius: 6, height: 5 },
+  { id: 'deep', name: 'Deep Isle', pos: { x: -46, y: -4, z: 32 }, radius: 7, height: 6 },
 ];
 
-/** The blocks the player can place, in hotbar order (keys 1 to 3); grass digs out as dirt. */
-export const HOTBAR = [DIRT, SAND, STONE];
+export const BLOCK = {
+  AIR: 0, GRASS: 1, DIRT: 2, STONE: 3, SKYWOOD: 4, LEAF: 5,
+  CRYSTAL: 6, BEACON: 7, PLANK: 8, CLOUDWOOD: 9, SKYGLASS: 10,
+};
 
-export const PLAYER = { width: 0.75, height: 1.7, speed: 6, jump: 11.5, gravity: 32, reach: 4.5 };
-export const BEST_KEY = 'pocket-quarry-best';
+export const BLOCK_INFO = {
+  1: { name: 'Grass', color: 0x3aa89a, hard: 0.25, mine: 0.25 },
+  2: { name: 'Dirt', color: 0x5b4a6b, hard: 0.25, mine: 0.25 },
+  3: { name: 'Stone', color: 0x6a7390, hard: 0.9, mine: 0.6 },
+  4: { name: 'Skywood', color: 0x8a6a4a, hard: 0.7, mine: 0.45 },
+  5: { name: 'Leaf', color: 0x2f8f86, hard: 0.35, mine: 0.2 },
+  6: { name: 'Crystal', color: 0xffb347, hard: 1.2, mine: 0.8, emissive: 0xff8a00 },
+  7: { name: 'Beacon', color: 0x7c5cff, hard: 99, mine: 99, emissive: 0x5a3cff },
+  8: { name: 'Plank', color: 0xb08a5a, hard: 0.5, mine: 0.35 },
+  9: { name: 'Cloudwood', color: 0x9ad7e8, hard: 0.4, mine: 0.3 },
+  10: { name: 'Skyglass', color: 0x6fd3ff, hard: 0.45, mine: 0.3, transparent: true },
+};
+
+export const HOTBAR = [1, 2, 3, 4, 8]; // grass dirt stone skywood plank
+export const MAX_PARTICLES = 320;
+export const SHARD_TOTAL = 12;
+export const BEACON_CAPACITY = 4;

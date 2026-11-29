@@ -1,99 +1,266 @@
-// The block grid: generation from a seed (rolling ground, a dirt crust over stone, sand pockets,
-// six gems in the stone and lava pools at the bottom), reading and writing cells, digging and
-// placing, and the twist: sand that nothing holds up falls, a tile at a time.
-import { AIR, BEDROCK, BLOCKS, DIRT, FALL_EVERY, GEM, GEMS, GRASS, LAVA, LAVA_POOLS, SAND, STONE, WORLD } from './config.js';
+import { BLOCK, BLOCK_INFO, ISLANDS } from './config.js';
+import { getMaterial, isSolid } from './blocks.js';
+import { fbm } from './random.js';
 
-export function createWorld(random) {
-  const w = WORLD.width;
-  const h = WORLD.height;
-  const cells = new Uint8Array(w * h);
-  const state = { cells, gems: [], surface: new Int16Array(w), fallClock: 0 };
+const THREE = window.THREE;
 
-  const index = (x, y) => y * w + x;
-  const inside = (x, y) => x >= 0 && y >= 0 && x < w && y < h;
-  const get = (x, y) => (inside(x, y) ? cells[index(x, y)] : BEDROCK);
-  const set = (x, y, id) => {
-    if (inside(x, y)) cells[index(x, y)] = id;
-  };
-  const solid = (x, y) => BLOCKS[get(x, y)].solid;
+function key(x, y, z) { return `${x},${y},${z}`; }
+function parseKey(k) { const [x, y, z] = k.split(',').map(Number); return { x, y, z }; }
 
-  function generate() {
-    cells.fill(AIR);
-    state.gems.length = 0;
-    let ground = WORLD.surface;
-    for (let x = 0; x < w; x += 1) {
-      ground += Math.round((random() - 0.5) * 2.2);
-      ground = Math.max(WORLD.surface - 4, Math.min(WORLD.surface + 4, ground));
-      state.surface[x] = ground;
-      for (let y = ground; y < h; y += 1) {
-        const depth = y - ground;
-        set(x, y, depth === 0 ? GRASS : depth < 4 ? DIRT : STONE);
-      }
-      set(x, h - 1, BEDROCK);
-    }
-    // Sand pockets just under the crust.
-    for (let pocket = 0; pocket < 9; pocket += 1) {
-      const cx = Math.floor(random() * w);
-      const cy = state.surface[cx] + 3 + Math.floor(random() * 6);
-      for (let dy = -1; dy <= 1; dy += 1) for (let dx = -2; dx <= 2; dx += 1) if (get(cx + dx, cy + dy) === STONE) set(cx + dx, cy + dy, SAND);
-    }
-    // Lava pools near the bottom, each a shallow basin.
-    for (let pool = 0; pool < LAVA_POOLS; pool += 1) {
-      const cx = 6 + Math.floor(random() * (w - 12));
-      for (let dx = -3; dx <= 3; dx += 1) for (let dy = 0; dy < 2; dy += 1) set(cx + dx, h - 3 - dy, LAVA);
-    }
-    // The gems, spread across the width and buried in stone.
-    for (let gem = 0; gem < GEMS; gem += 1) {
-      const x = Math.floor(((gem + 0.5) / GEMS) * w + (random() - 0.5) * 6);
-      const y = state.surface[Math.max(0, Math.min(w - 1, x))] + 7 + Math.floor(random() * (h - WORLD.surface - 14));
-      set(x, y, GEM);
-      state.gems.push([x, y]);
-    }
+export class World {
+  constructor(scene) {
+    this.scene = scene;
+    this.blocks = new Map(); // key -> id
+    this.meshes = new Map(); // key -> Mesh
+    this.group = new THREE.Group();
+    scene.add(this.group);
+    this.islands = ISLANDS.map(i => ({ ...i, pos: { ...i.pos } }));
+    this.shards = []; // {id,pos, collected, mesh, wisp}
+    this.beacons = []; // {pos, deposited}
+    this.westRimInitial = 0;
+    this.tilt = 0;
+    this.tiltPerBlock = 0.08;
+    this.capsizeThreshold = 1.0;
   }
 
-  /** Dig the cell; returns the block that was there (grass digs out as dirt), or AIR when nothing could be dug. */
-  function dig(x, y) {
-    const id = get(x, y);
-    if (id === AIR || id === BEDROCK || id === LAVA || !inside(x, y)) return AIR;
-    set(x, y, AIR);
-    return id === GRASS ? DIRT : id;
+  has(x, y, z) { return this.blocks.has(key(x, y, z)); }
+  get(x, y, z) { return this.blocks.get(key(x, y, z)) || 0; }
+
+  setBlock(x, y, z, id) {
+    const k = key(x, y, z);
+    if (id === 0) { this.removeBlock(x, y, z); return; }
+    this.blocks.set(k, id);
+    if (this.meshes.has(k)) { this.group.remove(this.meshes.get(k)); this.meshes.delete(k); }
+    const geo = new THREE.BoxGeometry(1, 1, 1);
+    const mesh = new THREE.Mesh(geo, getMaterial(id));
+    mesh.position.set(x + 0.5, y + 0.5, z + 0.5);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.userData.blockKey = k;
+    this.group.add(mesh);
+    this.meshes.set(k, mesh);
   }
 
-  /** Place block `id` in an empty cell; false when the cell is taken. */
-  function place(x, y, id) {
-    if (!inside(x, y) || get(x, y) !== AIR) return false;
-    set(x, y, id);
+  removeBlock(x, y, z) {
+    const k = key(x, y, z);
+    if (!this.blocks.has(k)) return false;
+    this.blocks.delete(k);
+    const m = this.meshes.get(k);
+    if (m) { this.group.remove(m); m.geometry.dispose(); this.meshes.delete(k); }
     return true;
   }
 
-  /** The twist: every loose block with air (or lava) under it drops one tile. Returns how many fell. */
-  function settle(dt) {
-    state.fallClock += dt;
-    if (state.fallClock < FALL_EVERY) return 0;
-    state.fallClock -= FALL_EVERY;
-    let fell = 0;
-    for (let y = h - 2; y >= 0; y -= 1) {
-      for (let x = 0; x < w; x += 1) {
-        const id = get(x, y);
-        if (!BLOCKS[id].loose) continue;
-        const below = get(x, y + 1);
-        if (below === AIR || below === LAVA) {
-          set(x, y + 1, below === LAVA ? STONE : id);
-          set(x, y, AIR);
-          fell += 1;
+  topAt(ix, iz, island) {
+    // find highest solid y for column
+    let y = island.pos.y + island.height + 4;
+    const bottom = island.pos.y - island.height - 8;
+    while (y >= bottom) {
+      if (this.has(ix, y, iz)) return y;
+      y--;
+    }
+    return null;
+  }
+
+  generate(seed = 7) {
+    const rng = () => Math.random();
+    // terrain per island
+    for (const isl of this.islands) {
+      const cx = isl.pos.x, cy = isl.pos.y, cz = isl.pos.z;
+      const r = isl.radius, h = isl.height;
+      for (let x = cx - r; x <= cx + r; x++) {
+        for (let z = cz - r; z <= cz + r; z++) {
+          const dx = (x - cx) / r, dz = (z - cz) / r;
+          const dist = Math.sqrt(dx * dx + dz * dz);
+          if (dist > 1) continue;
+          const n = fbm(x * 0.18 + seed, z * 0.18 + seed * 0.7, seed);
+          const colH = Math.round((1 - dist) * h + n * 1.8);
+          const topY = cy + colH;
+          const depth = 3 + Math.round((1 - dist) * 4);
+          for (let y = topY; y >= topY - depth; y--) {
+            let id = BLOCK.STONE;
+            if (y === topY) id = BLOCK.GRASS;
+            else if (y >= topY - 2) id = BLOCK.DIRT;
+            this.setBlock(x, y, z, id);
+          }
+          // underside crystals
+          if (dist < 0.65 && Math.abs(n) > 0.1) {
+            const by = topY - depth - 1;
+            if (rng() < 0.35) this.setBlock(x, by, z, BLOCK.CRYSTAL);
+          }
+        }
+      }
+      // pillar for hero
+      if (isl.id === 'hero') {
+        for (let y = cy - 18; y <= cy - 4; y++) this.setBlock(cx, y, cz, BLOCK.STONE);
+      }
+    }
+
+    // trees
+    const treeVariants = [0, 1, 2];
+    for (const isl of this.islands) {
+      const count = isl.id === 'hero' ? 9 : 4;
+      for (let i = 0; i < count; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const rr = Math.random() * (isl.radius - 3);
+        const tx = Math.round(isl.pos.x + Math.cos(a) * rr);
+        const tz = Math.round(isl.pos.z + Math.sin(a) * rr);
+        const ty = this.topAt(tx, tz, isl);
+        if (ty === null) continue;
+        const v = treeVariants[Math.floor(Math.random() * 3)];
+        this.makeTree(tx, ty + 1, tz, v);
+      }
+    }
+
+    // crystal clusters (extra)
+    for (const isl of this.islands) {
+      const c = isl.id === 'hero' ? 5 : 2;
+      for (let i = 0; i < c; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const rr = Math.random() * (isl.radius - 2);
+        const cx = Math.round(isl.pos.x + Math.cos(a) * rr);
+        const cz = Math.round(isl.pos.z + Math.sin(a) * rr);
+        // underside cluster
+        const colTop = this.topAt(cx, cz, isl);
+        if (colTop === null) continue;
+        const base = colTop - (3 + Math.round(Math.random() * 3));
+        for (let d = 0; d < 3; d++) {
+          this.setBlock(cx + (d === 1 ? 1 : 0), base - d, cz + (d === 2 ? 1 : 0), BLOCK.CRYSTAL);
         }
       }
     }
-    return fell;
+
+    // pond + waterfall on hero
+    const hero = this.islands[0];
+    for (let x = -3; x <= 3; x++) {
+      for (let z = -3; z <= 3; z++) {
+        const y = this.topAt(hero.pos.x + x, hero.pos.z + z, hero);
+        if (y !== null) {
+          this.removeBlock(hero.pos.x + x, y, hero.pos.z + z);
+          this.setBlock(hero.pos.x + x, y - 1, hero.pos.z + z, BLOCK.SKYGLASS);
+        }
+      }
+    }
+
+    // cloudwood floating blocks
+    for (let i = 0; i < 18; i++) {
+      const isl = this.islands[Math.floor(Math.random() * this.islands.length)];
+      const a = Math.random() * Math.PI * 2;
+      const rr = Math.random() * isl.radius;
+      const x = Math.round(isl.pos.x + Math.cos(a) * rr);
+      const z = Math.round(isl.pos.z + Math.sin(a) * rr);
+      const y = isl.pos.y + isl.height + 4 + Math.round(Math.random() * 6);
+      this.setBlock(x, y, z, BLOCK.CLOUDWOOD);
+    }
+
+    // skyglass shards of glass on far islands
+    for (let i = 0; i < 12; i++) {
+      const isl = this.islands[1 + Math.floor(Math.random() * 4)];
+      const a = Math.random() * Math.PI * 2;
+      const rr = Math.random() * (isl.radius - 2);
+      const x = Math.round(isl.pos.x + Math.cos(a) * rr);
+      const z = Math.round(isl.pos.z + Math.sin(a) * rr);
+      const y = (this.topAt(x, z, isl) || isl.pos.y) + 1;
+      this.setBlock(x, y, z, BLOCK.SKYGLASS);
+    }
+
+    // beacons on hero
+    const by = hero.pos.y + hero.height + 2;
+    const beaconPositions = [
+      { x: hero.pos.x + 6, y: by, z: hero.pos.z },
+      { x: hero.pos.x - 6, y: by, z: hero.pos.z },
+      { x: hero.pos.x, y: by, z: hero.pos.z + 6 },
+    ];
+    for (const bp of beaconPositions) {
+      // ensure ground
+      const gy = this.topAt(bp.x, bp.z, hero);
+      const y = (gy !== null ? gy + 1 : bp.y);
+      this.setBlock(bp.x, y, bp.z, BLOCK.BEACON);
+      this.beacons.push({ pos: { x: bp.x, y, z: bp.z }, deposited: 0 });
+    }
+
+    // shards
+    let id = 0;
+    const addShard = (x, y, z) => { this.shards.push({ id: id++, pos: { x, y, z }, collected: false, mesh: null, wisp: null }); };
+    const heroTop = hero.pos.y + hero.height + 2;
+    addShard(hero.pos.x + 3, heroTop, hero.pos.z + 2);
+    addShard(hero.pos.x - 4, heroTop, hero.pos.z - 1);
+    addShard(hero.pos.x + 1, heroTop, hero.pos.z - 5);
+    addShard(hero.pos.x + 8, heroTop, hero.pos.z + 3);
+    // underside
+    addShard(hero.pos.x, hero.pos.y - 6, hero.pos.z);
+    addShard(hero.pos.x + 5, hero.pos.y - 5, hero.pos.z + 4);
+    addShard(hero.pos.x - 5, hero.pos.y - 5, hero.pos.z - 3);
+    addShard(hero.pos.x + 2, hero.pos.y - 7, hero.pos.z + 7);
+    // far islands
+    for (let i = 1; i <= 3; i++) {
+      const isl = this.islands[i];
+      addShard(isl.pos.x, isl.pos.y + isl.height + 2, isl.pos.z);
+    }
+    // final near beacon
+    addShard(hero.pos.x - 1, heroTop, hero.pos.z + 1);
+
+    // west rim initial count
+    for (const [k] of this.blocks) {
+      const p = parseKey(k);
+      if (p.x <= hero.pos.x - 6 && this.get(p.x, p.y, p.z) !== 0) {
+        // top surface-ish: no block above
+        if (!this.has(p.x, p.y + 1, p.z)) this.westRimInitial++;
+      }
+    }
+    if (this.westRimInitial < 5) this.westRimInitial = 20;
+    this.tiltPerBlock = 1 / (this.westRimInitial * 0.35);
   }
 
-  /** The top solid cell of column x. */
-  function topAt(x) {
-    for (let y = 0; y < h; y += 1) if (solid(x, y)) return y;
-    return h - 1;
+  makeTree(x, y, z, variant) {
+    const trunkH = variant === 0 ? 5 : variant === 1 ? 3 : 4;
+    for (let i = 0; i < trunkH; i++) this.setBlock(x, y + i, z, BLOCK.SKYWOOD);
+    const cy = y + trunkH;
+    if (variant === 0) {
+      for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) for (let dy = 0; dy <= 2; dy++) {
+        if (dx === 0 && dz === 0 && dy < 2) continue;
+        this.setBlock(x + dx, cy + dy, z + dz, BLOCK.LEAF);
+      }
+    } else if (variant === 1) {
+      for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) for (let dy = 0; dy <= 2; dy++) {
+        if (Math.abs(dx) + Math.abs(dz) + dy > 5) continue;
+        this.setBlock(x + dx, cy + dy, z + dz, BLOCK.LEAF);
+      }
+    } else {
+      // twisted: offset trunk
+      this.setBlock(x + 1, y + 1, z, BLOCK.SKYWOOD);
+      this.setBlock(x + 1, y + 2, z + 1, BLOCK.SKYWOOD);
+      for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) for (let dy = 0; dy <= 2; dy++) {
+        this.setBlock(x + 1 + dx, cy + dy, z + 1 + dz, BLOCK.LEAF);
+      }
+    }
   }
 
-  generate();
-  return { state, get, set, solid, dig, place, settle, topAt, generate, width: w, height: h };
+  buildShardMeshes(scene) {
+    const THREE = window.THREE;
+    for (const sh of this.shards) {
+      const geo = new THREE.OctahedronGeometry(0.35, 0);
+      const mat = new THREE.MeshStandardMaterial({ color: 0xffb347, emissive: 0xff8a00, emissiveIntensity: 1.2, roughness: 0.2 });
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(sh.pos.x, sh.pos.y, sh.pos.z);
+      m.castShadow = true;
+      scene.add(m);
+      sh.mesh = m;
+      // wisp sprite
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0xffd27a, opacity: 0.7 }));
+      sp.scale.set(1.2, 1.2, 1);
+      sp.position.copy(m.position);
+      scene.add(sp);
+      sh.wisp = sp;
+    }
+  }
+
+  removeShardMesh(sh, scene) {
+    if (sh.mesh) { scene.remove(sh.mesh); sh.mesh.geometry.dispose(); sh.mesh = null; }
+    if (sh.wisp) { scene.remove(sh.wisp); sh.wisp.material.dispose(); sh.wisp = null; }
+  }
+
+  isWestRim(x, y, z) {
+    const hero = this.islands[0];
+    return x <= hero.pos.x - 6;
+  }
 }
-

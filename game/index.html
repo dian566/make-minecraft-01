@@ -3,14 +3,82 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pocket Quarry</title>
+<title>UPFALL ISLES</title>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #11141b; }
-  #game { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; touch-action: none; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1020; font-family: system-ui, sans-serif; color: #e8f6ff; }
+  #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  .overlay { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; flex-direction: column; z-index: 10; }
+  .overlay.active { display: flex; }
+  #title { background: radial-gradient(circle at 50% 40%, rgba(40,90,120,.35), rgba(8,12,28,.92)); }
+  #title h1 { font-size: 64px; margin: 0 0 8px; letter-spacing: 2px; text-shadow: 0 0 24px #59d7ff; }
+  #title p { margin: 4px 0; opacity: .85; }
+  #title .btn { margin-top: 22px; padding: 12px 28px; font-size: 20px; border: 0; border-radius: 10px; background: linear-gradient(135deg,#3aa89a,#7c5cff); color: #fff; cursor: pointer; }
+  #controls { margin-top: 18px; font-size: 13px; opacity: .75; max-width: 560px; text-align: center; line-height: 1.6; }
+  #hud { pointer-events: none; align-items: flex-start; justify-content: flex-start; padding: 18px; }
+  #hud .panel { background: rgba(8,14,30,.55); border: 1px solid rgba(120,200,255,.25); border-radius: 12px; padding: 10px 14px; min-width: 220px; backdrop-filter: blur(4px); }
+  #shards { display: flex; gap: 4px; margin: 6px 0; flex-wrap: wrap; }
+  .shard-icon { width: 16px; height: 16px; border: 1px solid rgba(255,180,90,.6); transform: rotate(45deg); background: rgba(255,180,90,.15); }
+  .shard-icon.filled { background: linear-gradient(135deg,#ffb347,#ff8a00); box-shadow: 0 0 8px #ff8a00; }
+  #crosshair { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); width: 14px; height: 14px; border: 2px solid rgba(255,255,255,.85); border-radius: 50%; pointer-events: none; z-index: 5; mix-blend-mode: difference; }
+  #progress-ring { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); width: 44px; height: 44px; pointer-events: none; z-index: 6; display: none; }
+  #hotbar { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; z-index: 7; pointer-events: none; }
+  .slot { width: 52px; height: 52px; border: 2px solid rgba(255,255,255,.25); border-radius: 8px; background: rgba(8,14,30,.6); display: flex; align-items: center; justify-content: center; font-size: 10px; text-align: center; }
+  .slot.active { border-color: #7c5cff; box-shadow: 0 0 12px #7c5cff; }
+  .slot .icon { width: 26px; height: 26px; border-radius: 4px; }
+  #gravity-arrow { font-size: 28px; font-weight: 700; }
+  #tilt-gauge { width: 120px; height: 8px; background: rgba(255,255,255,.15); border-radius: 4px; overflow: hidden; margin-top: 4px; }
+  #tilt-fill { height: 100%; width: 0%; background: linear-gradient(90deg,#3aa89a,#ff5a5a); }
+  #tide-bar { width: 180px; height: 10px; background: rgba(255,255,255,.15); border-radius: 5px; overflow: hidden; margin-top: 4px; }
+  #tide-fill { height: 100%; width: 0%; background: linear-gradient(90deg,#59d7ff,#7c5cff); }
+  #breath { width: 120px; height: 8px; background: rgba(255,255,255,.15); border-radius: 4px; overflow: hidden; margin-top: 4px; display: none; }
+  #breath-fill { height: 100%; width: 100%; background: #59d7ff; }
+  #danger-panel { position: fixed; top: 18px; right: 18px; background: rgba(120,20,40,.7); border: 1px solid #ff5a5a; border-radius: 10px; padding: 10px 14px; z-index: 8; display: none; }
+  #grade { position: fixed; inset: 0; pointer-events: none; z-index: 4; opacity: 0; transition: opacity .4s; background: radial-gradient(circle at 50% 50%, rgba(140,80,255,.22), rgba(90,40,180,.12)); mix-blend-mode: color; }
+  #grade.active { opacity: 1; }
+  #pause, #win, #lose { background: rgba(4,8,20,.78); }
+  #pause h2, #win h2, #lose h2 { font-size: 42px; margin: 0 0 10px; }
+  .btn2 { margin-top: 16px; padding: 10px 24px; font-size: 18px; border: 0; border-radius: 8px; background: #7c5cff; color: #fff; cursor: pointer; }
+  #hint { position: fixed; bottom: 92px; left: 50%; transform: translateX(-50%); z-index: 7; background: rgba(8,14,30,.55); padding: 8px 14px; border-radius: 8px; font-size: 14px; pointer-events: none; }
+  #offscreen { position: fixed; inset: 0; pointer-events: none; z-index: 6; }
+  .arrow { position: absolute; width: 0; height: 0; border-left: 8px solid transparent; border-right: 8px solid transparent; border-bottom: 14px solid #ffb347; }
+  #prompt { position: fixed; top: 38%; left: 50%; transform: translateX(-50%); z-index: 9; font-size: 20px; background: rgba(124,92,255,.85); padding: 10px 18px; border-radius: 10px; display: none; animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { transform: translateX(-50%) scale(1);} 50% { transform: translateX(-50%) scale(1.08);} }
+  #shot-ready { display: none; }
 </style>
 </head>
 <body>
-<canvas id="game" aria-label="Pocket Quarry: dig through the block ground, place blocks and bring up six gems"></canvas>
+<canvas id="game" aria-label="UPFALL ISLES"></canvas>
+<div id="grade"></div>
+<div id="crosshair"></div>
+<svg id="progress-ring" viewBox="0 0 44 44"><circle cx="22" cy="22" r="18" fill="none" stroke="rgba(255,255,255,.2)" stroke-width="4"/><circle id="progress-arc" cx="22" cy="22" r="18" fill="none" stroke="#ffb347" stroke-width="4" stroke-dasharray="113" stroke-dashoffset="113" transform="rotate(-90 22 22)"/></svg>
+<div id="title" class="overlay active">
+  <h1>UPFALL ISLES</h1>
+  <p>Mine the sky. Fall up. Build home.</p>
+  <button id="start-button" class="btn" data-testid="start-button">Play</button>
+  <div id="controls">WASD move · Mouse look · Space jump · Left click mine · Right click place · 1-5 hotbar · G flip gravity · R restart · Esc pause · M mute · E deposit shards at Beacon</div>
+</div>
+<div id="hud" class="overlay">
+  <div class="panel">
+    <div>Sky Shards: <span id="shard-count" data-testid="shard-count">0</span>/12 <span id="hud-shards" data-testid="hud-shards">0/12</span></div>
+    <div id="shards"></div>
+    <div>Gravity: <span id="gravity-arrow">DOWN</span> <span id="tide-timer"></span></div>
+    <div id="tide-bar"><div id="tide-fill"></div></div>
+    <div>Tilt: <div id="tilt-gauge"><div id="tilt-fill"></div></div></div>
+    <div id="breath">Breath: <div id="breath-fill"></div></div>
+    <div id="inv-line">Inv: G0 D0 S0 W0 P0</div>
+  </div>
+</div>
+<div id="hotbar"></div>
+<div id="hint"></div>
+<div id="prompt"></div>
+<div id="danger-panel">SKY TIDE DANGER</div>
+<div id="offscreen"></div>
+<div id="pause" class="overlay"><h2>PAUSED</h2><button id="resume-button" class="btn2">Resume</button></div>
+<div id="win" class="overlay"><h2>SKY GATE OPEN</h2><p id="win-time"></p><button id="restart-button" class="btn2" data-testid="restart-button">Play Again</button></div>
+<div id="lose" class="overlay"><h2 id="lose-title">LOST TO THE SKY</h2><p id="lose-cause"></p><button id="lose-restart" class="btn2" data-testid="restart-button">Restart</button></div>
+<div id="shot-ready"></div>
+<script src="./vendor/three.min.js"></script>
 <script type="module" src="./src/main.js"></script>
 </body>
 </html>
+"
