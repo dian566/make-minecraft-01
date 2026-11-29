@@ -1,5 +1,15 @@
+// Seeds go through a 32-bit avalanche step before the LCG, because our callers seed with small,
+// neighbouring integers (noise2 hashes a block column into one), and a raw LCG answers those with
+// first draws that climb in lockstep: neighbouring columns would then share their noise value and the
+// terrain shows it as a staircase. The mixer is the finalizer from MurmurHash3.
+export function seedMix(seed) {
+  let h = (seed >>> 0) || 1;
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
+  return (h ^ (h >>> 16)) >>> 0 || 1;
+}
 export function makeRng(seed) {
-  let s = (seed >>> 0) || 1;
+  let s = seedMix(seed);
   return function rng() {
     s = (s * 1664525 + 1013904223) >>> 0;
     return s / 4294967296;

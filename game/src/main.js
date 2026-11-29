@@ -1,4 +1,4 @@
-import { BLOCK, BLOCK_INFO, HOTBAR, ISLANDS, FLIP_DURATION, FLIP_COOLDOWN, TIDE_CYCLE, GRAVITY, JUMP_SPEED, MOVE_SPEED, PLAYER_HEIGHT, PLAYER_RADIUS, REACH, COYOTE, JUMP_BUFFER, SHARD_TOTAL, MAX_PARTICLES } from './config.js';
+import { BLOCK, BLOCK_INFO, HOTBAR, ISLANDS, FLIP_DURATION, FLIP_COOLDOWN, TIDE_CYCLE, GRAVITY, JUMP_SPEED, MOVE_SPEED, PLAYER_HEIGHT, PLAYER_RADIUS, REACH, COYOTE, JUMP_BUFFER, SHARD_TOTAL, MAX_PARTICLES, SHARD_PICKUP_RADIUS, BEACON_DEPOSIT_RADIUS } from './config.js';
 import { World } from './world.js';
 import { makeRng } from './random.js';
 import { getMaterial } from './blocks.js';
@@ -408,7 +408,7 @@ function tryDeposit() {
   // deposit if near any beacon
   for (const b of world.beacons) {
     const d = player.pos.distanceTo(new THREE.Vector3(b.pos.x, b.pos.y, b.pos.z));
-    if (d < 3.2 && shardsCollected > shardsDeposited) {
+    if (d < BEACON_DEPOSIT_RADIUS && shardsCollected > shardsDeposited) {
       shardsDeposited = Math.min(SHARD_TOTAL, shardsDeposited + 1);
       // visual beam grow (scale beacon mesh?) 
       beep(740, 0.12);
@@ -643,7 +643,7 @@ function update() {
   for (const sh of world.shards) {
     if (sh.collected) continue;
     const d = player.pos.distanceTo(new THREE.Vector3(sh.pos.x, sh.pos.y, sh.pos.z));
-    if (d < 1.4) {
+    if (d < SHARD_PICKUP_RADIUS) {
       sh.collected = true;
       shardsCollected++;
       world.removeShardMesh(sh, scene);
@@ -658,7 +658,7 @@ function update() {
     depositTimer = 0.5;
     for (const b of world.beacons) {
       const d = player.pos.distanceTo(new THREE.Vector3(b.pos.x, b.pos.y, b.pos.z));
-      if (d < 3.2 && shardsCollected > shardsDeposited) {
+      if (d < BEACON_DEPOSIT_RADIUS && shardsCollected > shardsDeposited) {
         shardsDeposited = Math.min(SHARD_TOTAL, shardsDeposited + 1);
         beep(740, 0.12);
         spawnParticles(new THREE.Vector3(b.pos.x, b.pos.y + 1, b.pos.z), 0xffb347, 18, 2, 0.6);

@@ -1,6 +1,6 @@
 import { BLOCK, BLOCK_INFO, ISLANDS } from './config.js';
 import { getMaterial, isSolid } from './blocks.js';
-import { fbm } from './random.js';
+import { fbm, makeRng } from './random.js';
 
 const THREE = window.THREE;
 
@@ -61,8 +61,11 @@ export class World {
     return null;
   }
 
+  // Generation is seeded: the same seed must build the same islands, or ?seed=N in the URL (and every
+  // screenshot staged from it) would show a different world than the one that was tested. Terrain shape
+  // comes from fbm(seed); everything scattered on it draws from this one generator in a fixed order.
   generate(seed = 7) {
-    const rng = () => Math.random();
+    const rng = makeRng(seed);
     // terrain per island
     for (const isl of this.islands) {
       const cx = isl.pos.x, cy = isl.pos.y, cz = isl.pos.z;
@@ -100,13 +103,13 @@ export class World {
     for (const isl of this.islands) {
       const count = isl.id === 'hero' ? 9 : 4;
       for (let i = 0; i < count; i++) {
-        const a = Math.random() * Math.PI * 2;
-        const rr = Math.random() * (isl.radius - 3);
+        const a = rng() * Math.PI * 2;
+        const rr = rng() * (isl.radius - 3);
         const tx = Math.round(isl.pos.x + Math.cos(a) * rr);
         const tz = Math.round(isl.pos.z + Math.sin(a) * rr);
         const ty = this.topAt(tx, tz, isl);
         if (ty === null) continue;
-        const v = treeVariants[Math.floor(Math.random() * 3)];
+        const v = treeVariants[Math.floor(rng() * 3)];
         this.makeTree(tx, ty + 1, tz, v);
       }
     }
@@ -115,14 +118,14 @@ export class World {
     for (const isl of this.islands) {
       const c = isl.id === 'hero' ? 5 : 2;
       for (let i = 0; i < c; i++) {
-        const a = Math.random() * Math.PI * 2;
-        const rr = Math.random() * (isl.radius - 2);
+        const a = rng() * Math.PI * 2;
+        const rr = rng() * (isl.radius - 2);
         const cx = Math.round(isl.pos.x + Math.cos(a) * rr);
         const cz = Math.round(isl.pos.z + Math.sin(a) * rr);
         // underside cluster
         const colTop = this.topAt(cx, cz, isl);
         if (colTop === null) continue;
-        const base = colTop - (3 + Math.round(Math.random() * 3));
+        const base = colTop - (3 + Math.round(rng() * 3));
         for (let d = 0; d < 3; d++) {
           this.setBlock(cx + (d === 1 ? 1 : 0), base - d, cz + (d === 2 ? 1 : 0), BLOCK.CRYSTAL);
         }
@@ -143,20 +146,20 @@ export class World {
 
     // cloudwood floating blocks
     for (let i = 0; i < 18; i++) {
-      const isl = this.islands[Math.floor(Math.random() * this.islands.length)];
-      const a = Math.random() * Math.PI * 2;
-      const rr = Math.random() * isl.radius;
+      const isl = this.islands[Math.floor(rng() * this.islands.length)];
+      const a = rng() * Math.PI * 2;
+      const rr = rng() * isl.radius;
       const x = Math.round(isl.pos.x + Math.cos(a) * rr);
       const z = Math.round(isl.pos.z + Math.sin(a) * rr);
-      const y = isl.pos.y + isl.height + 4 + Math.round(Math.random() * 6);
+      const y = isl.pos.y + isl.height + 4 + Math.round(rng() * 6);
       this.setBlock(x, y, z, BLOCK.CLOUDWOOD);
     }
 
     // skyglass shards of glass on far islands
     for (let i = 0; i < 12; i++) {
-      const isl = this.islands[1 + Math.floor(Math.random() * 4)];
-      const a = Math.random() * Math.PI * 2;
-      const rr = Math.random() * (isl.radius - 2);
+      const isl = this.islands[1 + Math.floor(rng() * 4)];
+      const a = rng() * Math.PI * 2;
+      const rr = rng() * (isl.radius - 2);
       const x = Math.round(isl.pos.x + Math.cos(a) * rr);
       const z = Math.round(isl.pos.z + Math.sin(a) * rr);
       const y = (this.topAt(x, z, isl) || isl.pos.y) + 1;
@@ -198,6 +201,19 @@ export class World {
     }
     // final near beacon
     addShard(hero.pos.x - 1, heroTop, hero.pos.z + 1);
+
+    // A shard inside a tree crown or a cloudwood block is a shard nobody can reach: the props are placed
+    // after the shard list is fixed, so clear a small pocket around each one here rather than hoping the
+    // scatter misses. The pocket is air, not empty ground, so the hero isle's underside crystals stay put
+    // and a shard hanging below the island keeps its drop.
+    for (const sh of this.shards) {
+      const { x, y, z } = sh.pos;
+      for (let dy = 0; dy <= 2; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          for (let dz = -1; dz <= 1; dz++) this.removeBlock(x + dx, y + dy, z + dz);
+        }
+      }
+    }
 
     // west rim initial count
     for (const [k] of this.blocks) {

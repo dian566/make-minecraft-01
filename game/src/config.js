@@ -5,6 +5,11 @@ export const MOVE_SPEED = 5.0;
 export const PLAYER_HEIGHT = 1.72;
 export const PLAYER_RADIUS = 0.34;
 export const REACH = 6.0;
+// How close the player must be to touch a thing: a shard is picked up by walking into its box, while a
+// Beacon reaches further out so you can deposit without climbing onto it (and without a jump landing
+// you inside its solid, unbreakable cell).
+export const SHARD_PICKUP_RADIUS = 1.4;
+export const BEACON_DEPOSIT_RADIUS = 3.2;
 export const COYOTE = 0.15;
 export const JUMP_BUFFER = 0.15;
 export const FLIP_DURATION = 0.6;
