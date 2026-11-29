@@ -79,24 +79,59 @@
   #crosshair::before { left: 50%; top: 0; width: 2px; height: 100%; margin-left: -1px; }
   #crosshair::after { top: 50%; left: 0; height: 2px; width: 100%; margin-top: -1px; }
 
+  /* Mining ring: a circle that fills as the block under the crosshair gives way. It sits
+     behind the crosshair and stays invisible until something is actually being mined. */
+  #progress-ring {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    width: 62px;
+    height: 62px;
+    margin: -31px 0 0 -31px;
+    transform: rotate(-90deg);
+    pointer-events: none;
+    opacity: 0;
+    z-index: 4;
+    transition: opacity 0.15s linear;
+  }
+
+  #progress-ring circle {
+    fill: none;
+    stroke-width: 5;
+    stroke-linecap: round;
+  }
+
+  #progress-ring .ring-track { stroke: rgba(58, 36, 24, 0.35); }
+
+  #progress-arc {
+    stroke: var(--yellow);
+    stroke-dasharray: 163.4;
+    stroke-dashoffset: 163.4;
+  }
+
   /* Screenshot marker: never painted, only read by the render harness. */
   #shot-ready { display: none; }
 
   /* --- Overlays -------------------------------------------------------------------- */
+  /* An overlay is on screen only while the engine marks it active; everything else waits
+     in the document, laid out but not painted. */
   .over {
     position: fixed;
     inset: 0;
-    display: flex;
+    display: none;
     align-items: center;
     justify-content: center;
     padding: 24px;
     z-index: 10;
-    background: radial-gradient(circle at 50% 25%, rgba(255, 207, 158, 0.88), rgba(255, 246, 232, 0.96));
-    backdrop-filter: blur(3px);
+    background: var(--cream);
   }
 
-  /* Three ways an engine might hide an overlay all work: the hidden attribute, the
-     .hidden class, or its own inline display. */
+  .over.active { display: flex; }
+
+  /* The end screens sit over the live world instead of replacing it, so the flipped sky and
+     the islands are still visible behind the card. */
+  .over--scrim { background: rgba(42, 32, 80, 0.84); }
+
   .over[hidden],
   .over.hidden { display: none; }
 
@@ -175,9 +210,9 @@
 
   #controls {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-    gap: 8px 18px;
-    margin: 24px 0 0;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px 20px;
+    margin: 22px 0 0;
     padding: 0;
     list-style: none;
     font-size: 13px;
@@ -185,7 +220,8 @@
     text-align: left;
   }
 
-  #controls li { display: flex; align-items: center; gap: 7px; }
+  #controls li { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  #controls li > span { display: flex; gap: 3px; flex: none; }
 
   kbd {
     display: inline-block;
@@ -205,11 +241,14 @@
   #hud {
     position: fixed;
     inset: 0;
+    display: none;
     pointer-events: none;
     z-index: 5;
     font-size: 13px;
     color: var(--cream);
   }
+
+  #hud.active { display: block; }
 
   .panel {
     background: rgba(58, 36, 24, 0.62);
@@ -219,13 +258,14 @@
     backdrop-filter: blur(2px);
   }
 
-  #hud-shards {
+  #shard-panel {
     position: absolute;
     top: 18px;
     left: 18px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 7px;
+    min-width: 132px;
   }
 
   .label {
@@ -235,17 +275,49 @@
     color: var(--peach);
   }
 
-  #shards {
-    display: flex;
-    gap: 5px;
-  }
-
-  #shard-count {
+  /* The engine writes the running total straight into this element, so it holds text only. */
+  #hud-shards {
     font-size: 26px;
     font-weight: 700;
     line-height: 1;
     color: var(--yellow);
     text-shadow: 2px 2px 0 rgba(58, 36, 24, 0.8);
+  }
+
+  /* Its twin stays in the document as the live, spoken copy of the same number. */
+  #shard-count {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* Twelve pips the engine lights one at a time. */
+  #shards {
+    display: flex;
+    gap: 5px;
+  }
+
+  #shards > * {
+    width: 11px;
+    height: 11px;
+    border-radius: 2px;
+    background: rgba(255, 246, 232, 0.22);
+    border: 1px solid rgba(255, 207, 158, 0.45);
+    transform: rotate(45deg);
+    transition: background 0.2s ease, box-shadow 0.2s ease;
+  }
+
+  #shards > .on,
+  #shards > .filled,
+  #shards > .active,
+  #shards > .got {
+    background: var(--yellow);
+    box-shadow: 0 0 8px rgba(255, 210, 63, 0.9);
   }
 
   #gravity-arrow {
@@ -306,6 +378,19 @@
     height: 12px;
   }
 
+  /* The engine drives #tilt-fill's width; the caption keeps the empty bar from reading as
+     a stray rectangle before the player has tilted anything. */
+  #tilt-gauge::before {
+    content: "TILT";
+    position: absolute;
+    left: 0;
+    top: -16px;
+    font-size: 9px;
+    letter-spacing: 0.2em;
+    color: var(--peach);
+    text-shadow: 0 1px 2px rgba(58, 36, 24, 0.9);
+  }
+
   #tilt-fill {
     height: 100%;
     width: 0%;
@@ -331,6 +416,19 @@
     opacity: 0.9;
   }
 
+  #breath::before {
+    content: "BREATH";
+    position: absolute;
+    left: 0;
+    top: -15px;
+    font-size: 9px;
+    letter-spacing: 0.2em;
+    color: var(--peach);
+    text-shadow: 0 1px 2px rgba(58, 36, 24, 0.9);
+  }
+
+  #breath { overflow: visible; }
+
   #inv-line {
     position: absolute;
     bottom: 78px;
@@ -348,6 +446,37 @@
     transform: translateX(-50%);
     display: flex;
     gap: 6px;
+  }
+
+  /* The engine builds five of these: an icon swatch, the block's name, one active slot. */
+  #hotbar .slot {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    min-width: 62px;
+    padding: 6px 8px;
+    border-radius: 12px;
+    background: rgba(58, 36, 24, 0.66);
+    border: 2px solid rgba(255, 207, 158, 0.4);
+    font-size: 10px;
+    letter-spacing: 0.04em;
+    color: var(--peach);
+    transition: transform 0.12s ease, border-color 0.12s ease;
+  }
+
+  #hotbar .slot.active,
+  #hotbar .slot.on {
+    border-color: var(--yellow);
+    color: var(--cream);
+    transform: translateY(-5px);
+  }
+
+  #hotbar .icon {
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    border: 1px solid rgba(255, 246, 232, 0.6);
   }
 
   #hint {
@@ -412,6 +541,15 @@
     text-shadow: 2px 2px 0 var(--yellow);
   }
 
+  .shard-total {
+    margin: 0 0 4px;
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--teal);
+  }
+
   #win-time {
     margin: 0 0 22px;
     font-size: 18px;
@@ -443,10 +581,14 @@
   <canvas id="game" aria-label="UPFALL ISLES"></canvas>
   <div id="grade"></div>
   <div id="crosshair" aria-hidden="true"></div>
+  <svg id="progress-ring" viewBox="0 0 64 64" aria-hidden="true">
+    <circle class="ring-track" cx="32" cy="32" r="26"></circle>
+    <circle id="progress-arc" cx="32" cy="32" r="26"></circle>
+  </svg>
   <div id="shot-ready" aria-hidden="true"></div>
 
   <!-- Title screen -->
-  <div id="title" class="over">
+  <div id="title" class="over active">
     <div class="card">
       <p class="kicker">make.fun · Make Minecraft (with a twist!)</p>
       <h1>Upfall <span>Isles</span></h1>
@@ -459,24 +601,27 @@
       </p>
       <button id="start-button" data-testid="start-button" type="button">Fall up</button>
       <ul id="controls">
-        <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move</li>
-        <li><kbd>Mouse</kbd> look</li>
-        <li><kbd>Space</kbd> jump</li>
-        <li><kbd>Left</kbd> mine a block</li>
-        <li><kbd>Right</kbd> place a block</li>
-        <li><kbd>1</kbd>–<kbd>5</kbd> hotbar</li>
-        <li><kbd>G</kbd> flip gravity</li>
-        <li><kbd>E</kbd> feed the Beacon</li>
-        <li><kbd>R</kbd> restart · <kbd>Esc</kbd> pause · <kbd>M</kbd> mute</li>
+        <li><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span> move</li>
+        <li><span><kbd>Mouse</kbd></span> look</li>
+        <li><span><kbd>Space</kbd></span> jump</li>
+        <li><span><kbd>L-click</kbd></span> mine</li>
+        <li><span><kbd>R-click</kbd></span> place</li>
+        <li><span><kbd>1</kbd>–<kbd>5</kbd></span> hotbar</li>
+        <li><span><kbd>G</kbd></span> flip gravity</li>
+        <li><span><kbd>E</kbd></span> feed the Beacon</li>
+        <li><span><kbd>R</kbd></span> restart</li>
+        <li><span><kbd>Esc</kbd></span> pause</li>
+        <li><span><kbd>M</kbd></span> mute</li>
       </ul>
     </div>
   </div>
 
   <!-- Heads-up display -->
   <div id="hud">
-    <div id="hud-shards" class="panel" data-testid="hud-shards">
+    <div id="shard-panel" class="panel">
       <span class="label">Sky Shards</span>
-      <div id="shard-count" data-testid="shard-count">0 / 12</div>
+      <div id="hud-shards" data-testid="hud-shards">0 / 12</div>
+      <div id="shard-count" data-testid="shard-count" role="status" aria-live="polite">0 / 12</div>
       <div id="shards"></div>
     </div>
 
@@ -498,7 +643,7 @@
   </div>
 
   <!-- Pause -->
-  <div id="pause" class="over" hidden>
+  <div id="pause" class="over over--scrim">
     <div class="card">
       <h2>Paused</h2>
       <p class="blurb">The sky is holding still for you. Gravity, the tide and the shards all resume the moment you go back.</p>
@@ -507,9 +652,10 @@
   </div>
 
   <!-- Win -->
-  <div id="win" class="over" hidden>
+  <div id="win" class="over over--scrim">
     <div class="card">
       <h2>The Sky Gate opens</h2>
+      <p class="shard-total">12 / 12 Sky Shards delivered</p>
       <p id="win-time">Time: 0:00</p>
       <p class="blurb">All twelve Sky Shards are in the Beacon and the gate above Hero Isle is wide open. You can fall up through it as long as you like.</p>
       <button id="restart-button" data-testid="restart-button" type="button">Play again</button>
@@ -517,7 +663,7 @@
   </div>
 
   <!-- Lose -->
-  <div id="lose" class="over" hidden>
+  <div id="lose" class="over over--scrim">
     <div class="card">
       <h2 id="lose-title">Lost to the sky</h2>
       <p id="lose-cause">You fell into the open and no island was there to catch you.</p>

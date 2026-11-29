@@ -23,42 +23,50 @@ export const BLOCK = {
 /**
  * One entry per solid block, keyed by id. `colour` is the base a texture is speckled
  * from, `hardness` and `mine` are in seconds (the Beacon is deliberately impossible to
- * mine), `glow` marks a block that emits light, and `transparent` marks glass.
+ * mine), `glow` marks a block that emits light, and `transparent` marks glass. `color`
+ * repeats the same hex value for the interface, which paints the hotbar swatches from it,
+ * so one table feeds both the textured blocks and the flat HUD chips.
  */
 export const BLOCK_INFO = {
   [BLOCK.GRASS]: {
     name: 'Grass',
     colour: 0x3aa89a,
+    color: 0x3aa89a,
     hardness: 0.25,
     mine: 0.25,
   },
   [BLOCK.DIRT]: {
     name: 'Dirt',
     colour: 0x5b4a6b,
+    color: 0x5b4a6b,
     hardness: 0.25,
     mine: 0.25,
   },
   [BLOCK.STONE]: {
     name: 'Stone',
     colour: 0x6a7390,
+    color: 0x6a7390,
     hardness: 0.9,
     mine: 0.6,
   },
   [BLOCK.SKYWOOD]: {
     name: 'Skywood',
     colour: 0x8a6a4a,
+    color: 0x8a6a4a,
     hardness: 0.7,
     mine: 0.45,
   },
   [BLOCK.LEAF]: {
     name: 'Leaf',
     colour: 0x2f8f86,
+    color: 0x2f8f86,
     hardness: 0.35,
     mine: 0.2,
   },
   [BLOCK.CRYSTAL]: {
     name: 'Crystal',
     colour: 0xffb347,
+    color: 0xffb347,
     hardness: 1.2,
     mine: 0.8,
     glow: 0xff8a00,
@@ -66,6 +74,7 @@ export const BLOCK_INFO = {
   [BLOCK.BEACON]: {
     name: 'Beacon',
     colour: 0x7c5cff,
+    color: 0x7c5cff,
     hardness: 99,
     mine: 99,
     glow: 0x5a3cff,
@@ -73,18 +82,21 @@ export const BLOCK_INFO = {
   [BLOCK.PLANK]: {
     name: 'Plank',
     colour: 0xb08a5a,
+    color: 0xb08a5a,
     hardness: 0.5,
     mine: 0.35,
   },
   [BLOCK.CLOUDWOOD]: {
     name: 'Cloudwood',
     colour: 0x9ad7e8,
+    color: 0x9ad7e8,
     hardness: 0.4,
     mine: 0.3,
   },
   [BLOCK.SKYGLASS]: {
     name: 'Skyglass',
     colour: 0x6fd3ff,
+    color: 0x6fd3ff,
     hardness: 0.45,
     mine: 0.3,
     transparent: true,
@@ -96,15 +108,16 @@ export const HOTBAR = [BLOCK.GRASS, BLOCK.DIRT, BLOCK.STONE, BLOCK.SKYWOOD, BLOC
 
 /**
  * The archipelago. `hero` is where the player wakes up and where the Beacon stands; the
- * other four are placed at their own altitudes so a flip always has something to land on.
- * `pos` is the centre of the island's top face in world space.
+ * other four sit at their own altitudes so a flip always has something to land on. `pos` is
+ * the centre of the island's top face in world space, and `radius`/`height` describe the
+ * half-width of its footprint and how many block layers are stacked under it.
  */
 export const ISLANDS = [
-  { id: 'hero', name: 'Hero Isle', x: 0, y: 0, z: 0, radius: 13, height: 7 },
-  { id: 'east', name: 'East Isle', x: 42, y: 6, z: 12, radius: 9, height: 6 },
-  { id: 'north', name: 'North Isle', x: -34, y: 9, z: -26, radius: 8, height: 5 },
-  { id: 'far', name: 'Far Isle', x: 4, y: 14, z: 48, radius: 6, height: 5 },
-  { id: 'deep', name: 'Deep Isle', x: -46, y: -4, z: 32, radius: 7, height: 6 },
+  { id: 'hero', name: 'Hero Isle', pos: { x: 0, y: 0, z: 0 }, radius: 13, height: 7 },
+  { id: 'east', name: 'East Isle', pos: { x: 42, y: 6, z: 12 }, radius: 9, height: 6 },
+  { id: 'north', name: 'North Isle', pos: { x: -34, y: 9, z: -26 }, radius: 8, height: 5 },
+  { id: 'far', name: 'Far Isle', pos: { x: 4, y: 14, z: 48 }, radius: 6, height: 5 },
+  { id: 'deep', name: 'Deep Isle', pos: { x: -46, y: -4, z: 32 }, radius: 7, height: 6 },
 ];
 
 // --- The flip -------------------------------------------------------------------------

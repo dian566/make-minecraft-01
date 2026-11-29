@@ -10,6 +10,10 @@ import { makeRng } from './random.js';
 
 const TEXTURE_SIZE = 32;
 const SPECKLE = 28; // total spread of the grain: plus or minus 14 per channel
+// The grain is laid down in cells rather than texel by texel: one offset per 8x8 cell reads
+// as chunky pigment once the texture is magnified, and it keeps a wall of blocks from turning
+// into a field of single-pixel noise that neither the eye nor a screenshot wants.
+const GRAIN_CELL = 8;
 const textureCache = new Map();
 const materialCache = new Map();
 
@@ -88,17 +92,18 @@ export function makeTexture(id) {
   const context = canvas.getContext('2d');
 
   const rng = makeRng(id * 8617 + 13);
-  for (let y = 0; y < TEXTURE_SIZE; y++) {
-    for (let x = 0; x < TEXTURE_SIZE; x++) {
+  for (let y = 0; y < TEXTURE_SIZE; y += GRAIN_CELL) {
+    for (let x = 0; x < TEXTURE_SIZE; x += GRAIN_CELL) {
       const offset = Math.round((rng() - 0.5) * SPECKLE);
       context.fillStyle = shade(info.colour, offset);
-      context.fillRect(x, y, 1, 1);
+      context.fillRect(x, y, GRAIN_CELL, GRAIN_CELL);
     }
   }
 
   stampMarks(context, id, rng);
 
   const texture = new THREE.CanvasTexture(canvas);
+  // Nearest on both ends: every texel stays a hard-edged square of pigment, at any distance.
   texture.magFilter = THREE.NearestFilter;
   texture.minFilter = THREE.NearestFilter;
   textureCache.set(id, texture);
