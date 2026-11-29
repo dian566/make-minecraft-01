@@ -38,6 +38,15 @@ const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg']);
 // entry would be read as having no screenshots at all.
 const SCREENSHOT_BUDGET_BYTES = 256 * 1024;
 
+// The entry's README carries exactly three make.fun badges, each one a badge image wrapped in
+// a link: the bare badge, the rank badge and the reward badge, all pointing at the bounty
+// page. The count is exact on purpose. A badge that is not linked tells the reader nothing to
+// click, a fourth badge is a copy-paste slip, and either one makes the entry look unfinished,
+// so the hand-in refuses both instead of shipping them.
+const BADGE_COUNT = 3;
+const BOUNTY_URL = 'https://make.fun/bounty/make-minecraft-01';
+const LINKED_BADGE = /\[!\[[^\]]*\]\((https:\/\/make\.fun\/badge\/[^)\s]+)\)\]\((https:\/\/make\.fun\/bounty\/make-minecraft-01)\)/g;
+
 // The scorer's own caps (reference/gate.json): only text_max_bytes shapes the dossier's bytes; the
 // others refuse an entry the scorer would refuse (more than 4 screenshots or one over 256 KiB; more
 // than 993 files in game/ or 48 MiB of game files, in all, or a path under game/ over 1000 bytes:
@@ -70,6 +79,28 @@ function fail(message: string): never {
 
 // Start from an empty output tree: copying over yesterday's /output would ship files this commit no
 // longer has, and would leave the staged game/ differing from the game/ the dossier describes.
+// Validate the README before anything is staged: the badges are part of the entry's face, and
+// an unlinked or miscounted one is a broken README, not a cosmetic detail.
+function validateReadmeBadges(): void {
+  const readmePath = join(here, 'README.md');
+  if (!existsSync(readmePath)) fail('README.md is missing: the entry has no README to read');
+  const readme = readFileSync(readmePath, 'utf8');
+  const badges = [...readme.matchAll(LINKED_BADGE)].map((match) => match[1]);
+
+  if (badges.length !== BADGE_COUNT) {
+    fail(
+      `README.md carries ${badges.length} linked make.fun badge${badges.length === 1 ? '' : 's'}, not ${BADGE_COUNT}: ` +
+        'the entry needs the bare, rank and reward badges, each wrapped in a link to the bounty page',
+    );
+  }
+  for (const badge of badges) {
+    if (!badge.includes('make-minecraft-01')) fail(`README.md links a badge for the wrong bounty: ${badge}`);
+  }
+  console.log(`README.md: ${badges.length} linked make.fun badges, all pointing at ${BOUNTY_URL}`);
+}
+
+validateReadmeBadges();
+
 mkdirSync(out, { recursive: true });
 for (const stale of ['game', 'screenshots']) rmSync(join(out, stale), { recursive: true, force: true });
 
