@@ -32,6 +32,12 @@ const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 const GAME_EXTENSIONS = new Set(['.html', '.js', '.mjs', '.css', '.json', '.png', '.jpg', '.jpeg', '.svg', '.glsl', '.vert', '.frag', '.wgsl']);
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg']);
 
+// A screenshot may not exceed a quarter of a mebibyte. The staged tree is checked against
+// this after copying, not only on the way in, so a file the hand-in ships is proven to fit
+// rather than assumed to: a cover that busts the cap would be refused by the scorer and the
+// entry would be read as having no screenshots at all.
+const SCREENSHOT_BUDGET_BYTES = 256 * 1024;
+
 // The scorer's own caps (reference/gate.json): only text_max_bytes shapes the dossier's bytes; the
 // others refuse an entry the scorer would refuse (more than 4 screenshots or one over 256 KiB; more
 // than 993 files in game/ or 48 MiB of game files, in all, or a path under game/ over 1000 bytes:
@@ -92,6 +98,23 @@ for (const rel of shots) {
   if (bytes > CAPS.screenshots.max_bytes) fail(`screenshots/${rel} is ${bytes} bytes, over the ${CAPS.screenshots.max_bytes} an entry may ship`);
   copyFileSync(join(shotsDir, rel), join(out, 'screenshots', rel));
 }
+
+// Validate what was actually staged. Each shot is weighed again from the output tree and the
+// run stops with the offending file and its size, so an oversized render is never handed in
+// quietly (or discovered by the scorer instead of here).
+function validateScreenshotSizes(): void {
+  for (const rel of walk(join(out, 'screenshots'))) {
+    const bytes = statSync(join(out, 'screenshots', rel)).size;
+    if (bytes === 0) fail(`screenshots/${rel} is empty: a blank render is not a screenshot`);
+    if (bytes > SCREENSHOT_BUDGET_BYTES) {
+      const kib = (bytes / 1024).toFixed(1);
+      fail(`screenshots/${rel} is ${bytes} bytes (${kib} KiB), over the ${SCREENSHOT_BUDGET_BYTES}-byte (256 KiB) budget: re-render it smaller, do not ship it`);
+    }
+  }
+  console.log(`screenshots: ${shots.length} staged, every one within the ${SCREENSHOT_BUDGET_BYTES}-byte (256 KiB) budget`);
+}
+
+validateScreenshotSizes();
 
 // Build the dossier twice from the staged tree and compare the two byte streams. buildDossier already
 // sorts paths and canonicalises its JSON, so this is a real assertion about the staged files (and a
