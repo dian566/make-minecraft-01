@@ -1217,7 +1217,7 @@ if (shotMode) {
       player.yaw = Math.PI;
       player.pitch = -0.1;
       syncCameraRig();
-      setTimeout(() => { tryDeposit(); setTimeout(setShotReady, 1500); }, 1000);
+      setTimeout(() => { tryDeposit(); setTimeout(setShotReady, 1500); }, 1800);
     }, 500);
   } else {
     setTimeout(setShotReady, 1500);
