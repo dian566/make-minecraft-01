@@ -13,70 +13,200 @@
     --white: #ffffff;
     --yellow: #ffd23f;
     --accent: #ff8a00;
+    --gold: #ffb347;
+    --teal: #2f8f86;
+    --ink: #2a1a10;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
-    background: #1a1208; font-family: "Georgia", "Times New Roman", serif; color: var(--brown); }
+    background: #1a1208; font-family: "Trebuchet MS", "Georgia", serif; color: var(--brown);
+    -webkit-font-smoothing: antialiased; }
   #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
   .overlay { position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
     pointer-events: none; z-index: 10; }
   .overlay.active { display: flex; }
-  .panel { pointer-events: auto; background: rgba(255, 244, 230, 0.92);
-    border: 3px solid var(--brown); border-radius: 16px; padding: 24px 32px;
-    box-shadow: 0 12px 40px rgba(0,0,0,0.35); max-width: 90vw; text-align: center; }
-  .title-name { font-size: clamp(2.2rem, 6vw, 4.2rem); font-weight: 900; letter-spacing: 0.04em;
-    color: var(--brown); text-shadow: 0 2px 0 var(--yellow), 3px 3px 0 rgba(0,0,0,0.15); margin: 0 0 8px; }
-  .pitch { font-size: 1.1rem; color: var(--brown-soft); margin: 0 0 20px; font-style: italic; }
-  button { font-family: inherit; font-size: 1.1rem; font-weight: 700; color: var(--brown);
-    background: var(--yellow); border: 2px solid var(--brown); border-radius: 10px;
-    padding: 10px 28px; cursor: pointer; box-shadow: 0 4px 0 var(--brown); transition: transform .08s; }
+  .panel { pointer-events: auto; background: rgba(255, 244, 230, 0.94);
+    border: 3px solid var(--brown); border-radius: 18px; padding: 26px 34px;
+    box-shadow: 0 14px 44px rgba(0,0,0,0.42), 0 5px 0 rgba(91,58,41,0.35);
+    max-width: 92vw; text-align: center; }
+  .title-name { font-size: clamp(2.4rem, 6vw, 4.4rem); font-weight: 900; letter-spacing: 0.05em;
+    color: var(--brown); text-shadow: 0 3px 0 var(--yellow), 4px 4px 0 rgba(0,0,0,0.16);
+    margin: 0 0 8px; }
+  .pitch { font-size: 1.15rem; color: var(--brown-soft); margin: 0 0 20px; font-style: italic; }
+  button { font-family: inherit; font-size: 1.15rem; font-weight: 800; color: var(--brown);
+    background: var(--yellow); border: 3px solid var(--brown); border-radius: 12px;
+    padding: 12px 34px; cursor: pointer; box-shadow: 0 5px 0 var(--brown); transition: transform .08s; }
   button:hover { transform: translateY(-2px); }
-  button:active { transform: translateY(1px); box-shadow: 0 2px 0 var(--brown); }
-  /* HUD */
-  #hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; display: none; }
+  button:active { transform: translateY(2px); box-shadow: 0 2px 0 var(--brown); }
+
+  /* ---------- title screen ---------- */
+  #controls { margin: 18px auto 0; max-width: 640px; text-align: left;
+    background: rgba(91,58,41,0.07); border: 2px dashed var(--brown-soft);
+    border-radius: 12px; padding: 14px 18px; font-size: 1.02rem; line-height: 1.75;
+    color: var(--brown); }
+  #controls .ctrl-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  #controls kbd { display: inline-block; min-width: 30px; padding: 2px 8px; text-align: center;
+    background: var(--cream); border: 2px solid var(--brown); border-bottom-width: 4px;
+    border-radius: 7px; font-family: "Trebuchet MS", sans-serif; font-size: 0.95rem;
+    font-weight: 800; color: var(--brown); }
+  #controls .ctrl-desc { color: var(--brown-soft); }
+
+  /* ---------- HUD ---------- */
+  #hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; display: none;
+    font-family: "Trebuchet MS", "Georgia", serif; }
   #hud.active { display: block; }
-  .hud-box { position: absolute; background: rgba(255, 244, 230, 0.78); border: 2px solid var(--brown);
-    border-radius: 10px; padding: 6px 10px; font-size: 0.9rem; color: var(--brown); }
-  #shard-count { top: 12px; left: 12px; }
-  #carry-count { top: 44px; left: 12px; }
-  #gravity-arrow { top: 12px; right: 12px; font-size: 1.6rem; }
-  #tide-timer { top: 56px; right: 12px; min-width: 120px; }
-  #tide-bar { position: absolute; top: 84px; right: 12px; width: 120px; height: 8px;
-    background: rgba(91,58,41,0.25); border-radius: 4px; overflow: hidden; }
-  #tide-fill { height: 100%; width: 0%; background: var(--accent); transition: width .1s linear; }
-  #tilt-gauge { top: 104px; right: 12px; min-width: 120px; }
-  #tilt-fill { display: inline-block; height: 6px; background: var(--brown-soft); }
-  #breath { bottom: 12px; left: 12px; min-width: 120px; }
-  #breath-fill { display: inline-block; height: 6px; background: var(--accent); }
-  #inv-line { bottom: 44px; left: 12px; }
-  #hotbar { bottom: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; }
-  .hotbar-slot { width: 44px; height: 44px; border: 2px solid var(--brown); border-radius: 8px;
-    background: rgba(255,244,230,0.78); display: flex; align-items: flex-end; justify-content: center;
-    font-size: 0.7rem; font-weight: 700; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,0.8);
-    padding-bottom: 2px; }
-  .hotbar-slot.selected { border-color: var(--accent); box-shadow: 0 0 0 3px var(--yellow); }
-  #hint { bottom: 72px; left: 50%; transform: translateX(-50%); max-width: 80vw; text-align: center;
-    font-size: 0.85rem; color: var(--brown-soft); }
-  #prompt { top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 1rem; font-weight: 700;
-    color: var(--yellow); text-shadow: 0 0 6px rgba(0,0,0,0.6); }
-  #danger-panel { top: 16px; left: 50%; transform: translateX(-50%); color: #b00020; font-weight: 700;
-    background: rgba(255,230,230,0.85); display: none; }
+  .hud-box { position: absolute; background: rgba(255, 244, 230, 0.86);
+    border: 2px solid var(--brown); border-radius: 12px; padding: 8px 12px;
+    font-size: 0.92rem; color: var(--brown); box-shadow: 0 3px 0 rgba(91,58,41,0.3); }
+  .hud-label { font-size: 0.68rem; letter-spacing: 0.14em; text-transform: uppercase;
+    color: var(--brown-soft); font-weight: 800; }
+
+  /* shard counter */
+  #shard-count { top: 12px; left: 12px; padding: 10px 14px 12px; }
+  #hud-shards { margin: 7px 0 6px; }
+  #hud-shards, #shards { display: flex; gap: 5px; }
+  .diamond { width: 14px; height: 14px; transform: rotate(45deg); border-radius: 3px;
+    background: rgba(91, 58, 41, 0.14); border: 2px solid rgba(91, 58, 41, 0.35); }
+  .diamond.on { background: linear-gradient(135deg, #ffe98a, #ff8a00);
+    border-color: #8a5a00; box-shadow: 0 0 8px rgba(255, 168, 40, 0.9); }
+  #shard-count-text { font-size: 1.35rem; font-weight: 900; color: var(--brown);
+    letter-spacing: 0.02em; }
+  #shard-count-text small { font-size: 0.75rem; color: var(--brown-soft); font-weight: 700; }
+  #shard-count.pop { animation: counter-pop 0.38s ease; }
+  @keyframes counter-pop {
+    0% { transform: scale(1); }
+    40% { transform: scale(1.14) rotate(-1.2deg); background: rgba(255, 210, 63, 0.95); }
+    100% { transform: scale(1); }
+  }
+
+  /* objective + carrying */
+  #hint { top: 132px; left: 12px; max-width: 320px; padding: 7px 12px;
+    font-size: 0.86rem; font-weight: 700; color: var(--brown); background: rgba(255, 244, 230, 0.82); }
+  #hint strong { color: #b35a00; }
+  #carry-count { top: 190px; left: 12px; font-weight: 800; }
+  #carry-count.full { background: #ffe6a8; border-color: #b35a00; }
+
+  /* gravity pill */
+  #gravity-arrow { top: 12px; right: 12px; min-width: 176px; text-align: center;
+    border-radius: 999px; padding: 9px 16px; font-weight: 900; letter-spacing: 0.08em;
+    font-size: 0.95rem; background: rgba(255, 244, 230, 0.92); transition: background .25s; }
+  #gravity-arrow.up { background: #cfe8ff; border-color: #1a4a7a; color: #1a4a7a; }
+  #gravity-arrow.down { background: #ffe6c2; border-color: #8a5a00; color: #7a4a00; }
+
+  /* tide */
+  #tide-timer { top: 62px; right: 12px; min-width: 176px; text-align: right; font-weight: 800; }
+  #tide-timer span { font-weight: 600; font-size: 0.78rem; color: var(--brown-soft); }
+  #tide-bar { position: absolute; top: 106px; right: 12px; width: 176px; height: 12px;
+    background: rgba(91,58,41,0.22); border: 2px solid var(--brown); border-radius: 999px;
+    overflow: hidden; }
+  #tide-fill { height: 100%; width: 0%; border-radius: 999px;
+    background: linear-gradient(90deg, #ffd23f, #ff8a00); transition: width .12s linear; }
+
+  /* minimap */
+  #minimap-wrap { top: 132px; right: 12px; padding: 7px; }
+  #minimap-wrap .hud-label { text-align: center; display: block; margin-bottom: 4px; }
+  #minimap { display: block; width: 156px; height: 156px; border-radius: 10px;
+    background: rgba(42, 26, 16, 0.55); }
+
+  /* gauges bottom-left */
+  #inv-line { bottom: 12px; left: 12px; font-weight: 800; font-size: 0.85rem;
+    padding: 7px 12px; }
+  #gauge-stack { position: absolute; bottom: 54px; left: 12px; display: flex;
+    flex-direction: column; gap: 4px; }
+  .gauge { display: flex; align-items: center; gap: 6px; font-size: 0.62rem;
+    letter-spacing: 0.1em; font-weight: 800; color: var(--brown); text-transform: uppercase;
+    background: rgba(255,244,230,0.75); border: 2px solid var(--brown); border-radius: 8px;
+    padding: 3px 8px; }
+  .gauge .track { width: 78px; height: 6px; background: rgba(91,58,41,0.22);
+    border-radius: 99px; overflow: hidden; }
+  #tilt-gauge .track > i, #breath .track > i { display: block; height: 100%; width: 0%;
+    border-radius: 99px; background: var(--teal); transition: width .12s linear; }
+  #breath .track > i { background: #5aa9e6; }
+
+  /* hotbar */
+  #hotbar { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 8px; align-items: flex-end; }
+  .hotbar-slot { position: relative; width: 62px; height: 62px; border: 3px solid var(--brown);
+    border-radius: 12px; background: rgba(255,244,230,0.9); display: flex;
+    flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    box-shadow: 0 4px 0 rgba(91,58,41,0.45); transition: transform .1s; }
+  .hotbar-slot.selected { transform: translateY(-8px) scale(1.1); border-color: #8a5a00;
+    box-shadow: 0 0 0 4px var(--yellow), 0 6px 0 rgba(91,58,41,0.45); z-index: 2; }
+  .hb-swatch { width: 30px; height: 30px; border-radius: 7px; border: 2px solid rgba(42,26,16,0.55);
+    background: #3aa89a; box-shadow: inset 0 -6px 0 rgba(0,0,0,0.16); }
+  .hb-num { position: absolute; top: 2px; left: 5px; font-size: 0.62rem; font-weight: 900;
+    color: rgba(42,26,16,0.6); }
+  .hb-count { position: absolute; bottom: 2px; right: 3px; min-width: 15px; text-align: center;
+    font-size: 0.6rem; font-weight: 900; color: var(--cream); background: rgba(42,26,16,0.62);
+    border-radius: 5px; padding: 0 3px; line-height: 1.3; }
+  #hotbar-label { position: absolute; bottom: 84px; left: 50%; transform: translateX(-50%);
+    background: var(--brown); color: var(--cream); border: 0; border-radius: 999px;
+    padding: 4px 14px; font-size: 0.82rem; font-weight: 800; letter-spacing: 0.06em;
+    pointer-events: none; white-space: nowrap; }
+
+  /* fps */
+  #fps { position: absolute; right: 12px; bottom: 12px; font-size: 0.66rem; font-weight: 800;
+    letter-spacing: 0.08em; color: var(--cream); background: rgba(42,26,16,0.55);
+    border-radius: 7px; padding: 3px 8px; font-variant-numeric: tabular-nums; }
+
+  #prompt { top: 46%; left: 50%; transform: translate(-50%, -50%); font-size: 1.05rem;
+    font-weight: 900; color: var(--yellow); text-shadow: 0 2px 0 rgba(0,0,0,0.65);
+    background: rgba(42,26,16,0.55); border-color: rgba(255,244,230,0.5);
+    padding: 7px 16px; border-radius: 999px; }
+  #prompt:empty { display: none; }
+  #win-shards { display: flex; justify-content: center; gap: 5px; }
+  #win-shards .diamond { width: 15px; height: 15px; }
+  #win-shards .diamond.on { background: linear-gradient(135deg, #ffe98a, #ff8a00); }
+  #danger-panel { top: 16px; left: 50%; transform: translateX(-50%); color: #7a0d1a;
+    font-weight: 900; background: rgba(255,224,224,0.94); display: none; }
   #danger-panel.active { display: block; }
   #offscreen { position: absolute; }
   #crosshair { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
-    width: 14px; height: 14px; border: 2px solid var(--white); border-radius: 50%;
-    box-shadow: 0 0 0 1px var(--brown); pointer-events: none; z-index: 6; }
+    width: 16px; height: 16px; border: 2px solid var(--white); border-radius: 50%;
+    box-shadow: 0 0 0 2px rgba(42,26,16,0.75), inset 0 0 4px rgba(0,0,0,0.5);
+    pointer-events: none; z-index: 6; }
+  #crosshair::after { content: ""; position: absolute; inset: 6px; border-radius: 50%;
+    background: var(--yellow); }
   #grade { position: fixed; top: 12px; left: 50%; transform: translateX(-50%);
-    font-size: 0.8rem; color: var(--brown-soft); }
-  #progress-arc, #progress-ring { position: absolute; }
+    font-size: 0.7rem; color: var(--brown-soft); }
   #shot-ready { display: none; }
-  #controls { position: fixed; bottom: 60px; right: 12px; font-size: 0.7rem; color: var(--brown-soft);
-    background: rgba(255,244,230,0.6); border-radius: 8px; padding: 4px 8px; max-width: 220px; }
-  @media (max-width: 600px) {
-    .hud-box { font-size: 0.75rem; padding: 4px 8px; }
-    #hotbar { gap: 4px; }
-    .hotbar-slot { width: 36px; height: 36px; }
+
+  /* win / lose */
+  #win .panel { background: linear-gradient(180deg, rgba(255,247,224,0.97), rgba(255,224,178,0.97)); }
+  #win-headline { font-size: clamp(1.5rem, 3.4vw, 2.3rem); font-weight: 900; letter-spacing: 0.04em;
+    color: #7a4a00; margin: 0 0 6px; text-shadow: 0 2px 0 var(--yellow); }
+  #win-time { font-size: 1.15rem; }
+  #win .shard-row { display: flex; justify-content: center; gap: 5px; margin: 10px 0 14px; }
+
+  /* key legend bottom-right in gameplay */
+  #keyhint { position: absolute; right: 12px; bottom: 40px; font-size: 0.66rem;
+    color: var(--cream); background: rgba(42,26,16,0.42); border-radius: 8px;
+    padding: 4px 9px; letter-spacing: 0.03em; max-width: 210px; text-align: right; }
+
+  @media (max-width: 760px) {
+    .hud-box { font-size: 0.78rem; }
+    #shard-count { padding: 7px 10px; }
+    #hud-shards { gap: 3px; }
+    .diamond { width: 10px; height: 10px; border-width: 1.5px; }
+    #shard-count-text { font-size: 1.05rem; }
+    #hint { display: none; }
+    #carry-count { top: 104px; }
+    #minimap-wrap { top: 108px; padding: 5px; }
+    #minimap { width: 104px; height: 104px; }
+    #gravity-arrow { min-width: 132px; font-size: 0.8rem; padding: 7px 10px; }
+    #tide-timer { top: 54px; min-width: 132px; }
+    #tide-bar { top: 94px; width: 132px; }
+    #hotbar { bottom: 136px; gap: 5px; }
+    .hotbar-slot { width: 48px; height: 48px; border-width: 2px; }
+    .hb-swatch { width: 22px; height: 22px; }
+    #hotbar-label { bottom: 190px; font-size: 0.72rem; }
+    #inv-line { display: none; }
+    #gauge-stack { bottom: 96px; }
+    .gauge .track { width: 52px; }
+    #keyhint { display: none; }
+    #fps { bottom: 96px; }
   }
+  #progress-arc, #progress-ring { position: absolute; }
   /* Touch controls: coarse pointers only, so the desktop layout is untouched. */
   #touch { display: none; }
   @media (pointer: coarse) {
@@ -90,10 +220,9 @@
     #touch .touch-pad button:nth-child(4) { grid-area: 2 / 3; }
     #touch .touch-actions { display: grid; grid-template-columns: repeat(2, 76px); grid-auto-rows: 44px; gap: 6px; }
     #touch .tbtn { pointer-events: auto; width: 52px; height: 52px; padding: 0; font-size: 1rem;
-      border-radius: 12px; background: rgba(255, 244, 230, 0.85); box-shadow: 0 3px 0 var(--brown); }
+      border-radius: 12px; background: rgba(255, 244, 230, 0.9); box-shadow: 0 3px 0 var(--brown); }
     #touch .touch-actions .tbtn { width: 100%; height: 100%; font-size: 0.85rem; padding: 0 4px; }
     #touch .tbtn.on { transform: translateY(2px); box-shadow: 0 1px 0 var(--brown); background: var(--yellow); }
-    #hotbar { bottom: 124px; }
   }
 </style>
 </head>
@@ -105,29 +234,52 @@
   <div class="panel">
     <h1 class="title-name">UPFALL ISLES</h1>
     <p class="pitch">Mine the sky. Fall up. Build home.</p>
-    <button id="start-button" data-testid="start-button">Start</button>
-    <div id="controls" style="position:static;margin-top:14px;">
-      WASD move · mouse look · Space jump · LMB mine · RMB place · 1-5 hotbar · G flip gravity · E deposit · Esc pause
+    <button id="start-button" data-testid="start-button">Start climbing</button>
+    <div id="controls">
+      <div class="ctrl-row"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span class="ctrl-desc">walk</span></div>
+      <div class="ctrl-row"><kbd>Mouse</kbd><span class="ctrl-desc">look around</span></div>
+      <div class="ctrl-row"><kbd>Space</kbd><span class="ctrl-desc">jump</span></div>
+      <div class="ctrl-row"><kbd>LMB</kbd><span class="ctrl-desc">mine blocks</span><kbd>RMB</kbd><span class="ctrl-desc">place blocks</span></div>
+      <div class="ctrl-row"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>4</kbd><kbd>5</kbd><span class="ctrl-desc">pick a block</span></div>
+      <div class="ctrl-row"><kbd>G</kbd><span class="ctrl-desc">flip gravity</span><kbd>E</kbd><span class="ctrl-desc">deposit shards</span><kbd>Esc</kbd><span class="ctrl-desc">pause</span></div>
     </div>
   </div>
 </div>
 
 <div id="hud" class="overlay">
-  <div id="shard-count" class="hud-box" data-testid="shard-count">Shards 0/12</div>
-  <div id="carry-count" class="hud-box">Carrying 0</div>
-  <div id="gravity-arrow" class="hud-box">↓</div>
-  <div id="tide-timer" class="hud-box">Tide 0.0</div>
-  <div id="tide-bar"><div id="tide-fill"></div></div>
-  <div id="inv-line" class="hud-box">Inv: G0 D0 S0 W0 P0</div>
-  <div id="hotbar">
-    <div class="hotbar-slot">1</div>
-    <div class="hotbar-slot">2</div>
-    <div class="hotbar-slot">3</div>
-    <div class="hotbar-slot">4</div>
-    <div class="hotbar-slot">5</div>
+  <div id="shard-count" class="hud-box" data-testid="shard-count">
+    <span class="hud-label">Sky Shards</span>
+    <div id="hud-shards" data-testid="hud-shards"><div id="shards"></div></div>
+    <div id="shard-count-text">0<small>/12 delivered</small></div>
   </div>
-  <div id="prompt" class="hud-box" style="background:transparent;border:none;"></div>
+  <div id="hint" class="hud-box">Objective: mine and gather <strong>12 Sky Shards</strong>, then deliver them to the gold Beacon.</div>
+  <div id="carry-count" class="hud-box">Carrying 0/4</div>
+  <div id="gravity-arrow" class="hud-box down">GRAVITY DOWN ▼</div>
+  <div id="tide-timer" class="hud-box">Sky Tide <span>0.0s</span></div>
+  <div id="tide-bar"><div id="tide-fill"></div></div>
+  <div id="minimap-wrap" class="hud-box">
+    <span class="hud-label">Isles</span>
+    <canvas id="minimap" width="156" height="156"></canvas>
+  </div>
+  <div id="gauge-stack">
+    <div id="tilt-gauge" class="gauge"><span>Flip</span><div class="track"><i id="tilt-fill"></i></div></div>
+    <div id="breath" class="gauge"><span>Air</span><div class="track"><i id="breath-fill"></i></div></div>
+  </div>
+  <div id="inv-line" class="hud-box">G0 D0 S0 W0 P0</div>
+  <div id="hotbar">
+    <div class="hotbar-slot"><span class="hb-num">1</span><span class="hb-swatch"></span><span class="hb-count">0</span></div>
+    <div class="hotbar-slot"><span class="hb-num">2</span><span class="hb-swatch"></span><span class="hb-count">0</span></div>
+    <div class="hotbar-slot"><span class="hb-num">3</span><span class="hb-swatch"></span><span class="hb-count">0</span></div>
+    <div class="hotbar-slot"><span class="hb-num">4</span><span class="hb-swatch"></span><span class="hb-count">0</span></div>
+    <div class="hotbar-slot"><span class="hb-num">5</span><span class="hb-swatch"></span><span class="hb-count">0</span></div>
+  </div>
+  <div id="hotbar-label">Grass</div>
+  <div id="prompt" class="hud-box"></div>
   <div id="danger-panel" class="hud-box">DANGER</div>
+  <div id="fps">-- FPS</div>
+  <div id="keyhint">WASD walk · LMB mine · RMB place · G flip · E deliver</div>
+  <div id="grade"></div>
+  <div id="offscreen"></div>
   <div id="crosshair"></div>
 </div>
 
@@ -140,7 +292,9 @@
 
 <div id="win" class="overlay">
   <div class="panel">
-    <h2 class="title-name" style="font-size:2.4rem;">SKY GATE OPEN</h2>
+    <h2 id="win-headline">12/12 SKY SHARDS DELIVERED</h2>
+    <p class="pitch" style="margin-bottom:8px;">The Sky Gate is open. The isles are home again.</p>
+    <div id="win-shards" class="shard-row"></div>
     <p id="win-time" class="pitch">Time 0:00</p>
     <button id="restart-button" data-testid="restart-button">Play again</button>
   </div>

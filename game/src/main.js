@@ -101,6 +101,206 @@ function buildShardEntities() {
 }
 buildShardEntities();
 
+// ---------- Decorative life ----------
+// Everything here is scenery: it never enters the collision test, never blocks a ray and never
+// changes a win or lose condition. Positions are derived from the world's own surface heights.
+const decorGroup = new THREE.Group();
+scene.add(decorGroup);
+const decor = { npc: null, npcBaseY: 0, birds: [], butterflies: [], whale: null, glow: {} };
+
+function groundTop(x, z, fromY = 26) {
+  const ix = Math.floor(x), iz = Math.floor(z);
+  for (let y = fromY; y >= -8; y--) if (world.get(ix, y, iz) !== 0) return y + 1;
+  return 0;
+}
+function decoMat(color, opts) {
+  return new THREE.MeshStandardMaterial({ color, roughness: 0.9, metalness: 0.02, ...opts });
+}
+function labelSprite(text) {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 64;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgba(42,26,16,0.78)';
+  g.beginPath(); g.roundRect ? g.roundRect(6, 8, 244, 48, 14) : g.rect(6, 8, 244, 48); g.fill();
+  g.font = 'bold 28px Trebuchet MS, sans-serif';
+  g.fillStyle = '#fff4e6';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(text, 128, 33);
+  const tex = new THREE.CanvasTexture(c);
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+  sprite.scale.set(1.5, 0.38, 1);
+  return sprite;
+}
+
+// One small guide standing on the spawn plaza, facing the Beacon.
+{
+  const bx = 2.4, bz = -1.4;
+  decor.npcBaseY = groundTop(bx, bz, 14);
+  const npc = new THREE.Group();
+  npc.position.set(bx, decor.npcBaseY, bz);
+  npc.scale.setScalar(0.85);
+  const legL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.5, 0.16), decoMat(0x4a3a5a));
+  legL.position.set(-0.14, 0.25, 0);
+  const legR = legL.clone(); legR.position.x = 0.14;
+  const robe = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.86, 0.42), decoMat(0x2f8f86));
+  robe.position.y = 0.86;
+  const sash = new THREE.Mesh(new THREE.BoxGeometry(0.63, 0.12, 0.45), decoMat(0xffd23f));
+  sash.position.y = 0.96;
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.46, 0.4), decoMat(0xffd9c2));
+  head.position.y = 1.53;
+  const hat = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.34, 4), decoMat(0x8a5a00));
+  hat.position.y = 1.86; hat.rotation.y = Math.PI / 4;
+  const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.4, 0.08, 10), decoMat(0xb08a5a));
+  brim.position.y = 1.7;
+  const staff = new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.5, 0.07), decoMat(0x8a6a4a));
+  staff.position.set(0.42, 0.8, 0.16); staff.rotation.z = 0.1;
+  const staffTip = new THREE.Mesh(new THREE.OctahedronGeometry(0.12, 0), new THREE.MeshBasicMaterial({ color: 0xffe98a }));
+  staffTip.position.set(0.5, 1.62, 0.16);
+  npc.add(legL, legR, robe, sash, head, hat, brim, staff, staffTip);
+  const tag = labelSprite('SKY GUIDE');
+  tag.position.y = 2.45;
+  npc.add(tag);
+  decorGroup.add(npc);
+  decor.npc = npc;
+  decor.npcStaffTip = staffTip;
+}
+
+// Birds wheeling in slow rings between the isles.
+{
+  const birdMat = new THREE.MeshStandardMaterial({ color: 0xfff4e6, roughness: 0.8 });
+  const wingMat = new THREE.MeshStandardMaterial({ color: 0xffe0b0, roughness: 0.8, side: THREE.DoubleSide });
+  const bodyGeo = new THREE.BoxGeometry(0.26, 0.18, 0.7);
+  const wingGeo = new THREE.PlaneGeometry(0.8, 0.26);
+  const orbits = [
+    { cx: 0, cz: 0, r: 24, y: 24, speed: 0.42, phase: 0 },
+    { cx: 0, cz: 0, r: 29, y: 27, speed: 0.35, phase: 2.1 },
+    { cx: 20, cz: 6, r: 16, y: 21, speed: 0.5, phase: 4.0 },
+    { cx: -18, cz: -12, r: 19, y: 25, speed: 0.38, phase: 1.3 },
+    { cx: 6, cz: 24, r: 13, y: 22, speed: 0.55, phase: 3.2 },
+    { cx: 0, cz: 0, r: 34, y: 31, speed: 0.28, phase: 5.4 },
+  ];
+  for (const o of orbits) {
+    const g = new THREE.Group();
+    g.add(new THREE.Mesh(bodyGeo, birdMat));
+    const wl = new THREE.Mesh(wingGeo, wingMat); wl.position.x = -0.5;
+    const wr = new THREE.Mesh(wingGeo, wingMat); wr.position.x = 0.5;
+    g.add(wl, wr);
+    decorGroup.add(g);
+    decor.birds.push({ group: g, wingL: wl, wingR: wr, ...o });
+  }
+}
+
+// Butterflies loitering over the treetops.
+{
+  const wingGeo = new THREE.PlaneGeometry(0.26, 0.2);
+  const colours = [0xffd23f, 0xff8a00, 0x9ad7e8, 0xffb3d1, 0x7c5cff, 0xfff4e6];
+  const spots = [[7, 4], [-8, 5], [4, 9], [-5, -9], [42 - 4, 12 + 5], [-34 + 3, -26 - 4]];
+  spots.forEach((s, i) => {
+    const x = s[0], z = s[1];
+    const baseY = groundTop(x, z, 26) + 1.6;
+    const g = new THREE.Group();
+    const mat = new THREE.MeshBasicMaterial({ color: colours[i % colours.length], side: THREE.DoubleSide });
+    const wl = new THREE.Mesh(wingGeo, mat); wl.position.x = -0.11;
+    const wr = new THREE.Mesh(wingGeo, mat); wr.position.x = 0.11;
+    g.add(wl, wr);
+    g.position.set(x, baseY, z);
+    decorGroup.add(g);
+    decor.butterflies.push({ group: g, wingL: wl, wingR: wr, cx: x, cz: z, baseY, r: 1.6 + (i % 3) * 0.8, speed: 0.6 + (i % 4) * 0.18, phase: i * 1.7 });
+  });
+}
+
+// One sky-whale gliding far overhead.
+{
+  const whale = new THREE.Group();
+  const skin = decoMat(0x8aa9c9, { roughness: 0.7 });
+  const belly = decoMat(0xd8e8f4, { roughness: 0.8 });
+  const body = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), skin);
+  body.scale.set(4.2, 1.5, 1.7);
+  const tummy = new THREE.Mesh(new THREE.SphereGeometry(0.96, 12, 8), belly);
+  tummy.scale.set(3.5, 0.9, 1.3); tummy.position.y = -0.55;
+  const tail = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 1.5), skin);
+  tail.position.set(-4.4, 0.1, 0); tail.rotation.y = Math.PI / 2;
+  const finL = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 0.9), skin);
+  finL.position.set(-0.2, -0.35, 1.6); finL.rotation.x = 0.4; finL.rotation.y = 0.5;
+  const finR = finL.clone(); finR.position.z = -1.6; finR.rotation.y = -0.5;
+  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), new THREE.MeshBasicMaterial({ color: 0x2a1a10 }));
+  eyeL.position.set(3.2, 0.42, 1.05);
+  const eyeR = eyeL.clone(); eyeR.position.z = -1.05;
+  whale.add(body, tummy, tail, finL, finR, eyeL, eyeR);
+  whale.position.set(0, 34, 10);
+  decorGroup.add(whale);
+  decor.whale = whale;
+}
+
+// Gold halo, beam and light so the Beacon reads as the goal from across the isles.
+{
+  const b = world.beaconPos;
+  const cx = b.x + 0.5, cy = b.y + 0.5, cz = b.z + 0.5;
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(1.05, 0.05, 6, 36),
+    new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.4, fog: false }),
+  );
+  ring.rotation.x = Math.PI / 2;
+  ring.position.set(cx, cy + 0.15, cz);
+  const ring2 = new THREE.Mesh(
+    new THREE.TorusGeometry(1.6, 0.03, 6, 36),
+    new THREE.MeshBasicMaterial({ color: 0xffe98a, transparent: true, opacity: 0.22, fog: false }),
+  );
+  ring2.rotation.x = Math.PI / 2;
+  ring2.position.set(cx, cy + 0.15, cz);
+  const beam = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.22, 0.5, 9, 10, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xffc247, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false, fog: false }),
+  );
+  beam.position.set(cx, cy + 4.5, cz);
+  const halo = new THREE.PointLight(0xffc247, 1.8, 18, 2);
+  halo.position.set(cx, cy + 1.6, cz);
+  decorGroup.add(ring, ring2, beam, halo);
+  decor.glow = { ring, ring2, beam, halo };
+}
+
+function updateDecor(now, dt) {
+  const t = now / 1000;
+  if (decor.npc) {
+    decor.npc.position.y = decor.npcBaseY + Math.sin(t * 1.6) * 0.05;
+    decor.npc.rotation.y = Math.sin(t * 0.5) * 0.25;
+    if (decor.npcStaffTip) decor.npcStaffTip.material.color.setHSL(0.12, 1, 0.62 + Math.sin(t * 3) * 0.1);
+  }
+  for (const b of decor.birds) {
+    const a = t * b.speed + b.phase;
+    b.group.position.set(b.cx + Math.cos(a) * b.r, b.y + Math.sin(a * 2 + b.phase) * 1.2, b.cz + Math.sin(a) * b.r);
+    b.group.rotation.y = -a - Math.PI / 2;
+    const flap = Math.sin(t * 9 + b.phase) * 0.55;
+    b.wingL.rotation.z = flap;
+    b.wingR.rotation.z = -flap;
+  }
+  for (const f of decor.butterflies) {
+    const a = t * f.speed + f.phase;
+    f.group.position.set(f.cx + Math.cos(a) * f.r, f.baseY + Math.sin(a * 3) * 0.5, f.cz + Math.sin(a) * f.r);
+    f.group.rotation.y = -a;
+    const flap = Math.sin(t * 16 + f.phase) * 1.0;
+    f.wingL.rotation.y = flap;
+    f.wingR.rotation.y = -flap;
+  }
+  if (decor.whale) {
+    const a = t * 0.05 + 1.2;
+    decor.whale.position.set(Math.cos(a) * 46, 34 + Math.sin(t * 0.4) * 1.6, 12 + Math.sin(a) * 34);
+    decor.whale.rotation.y = -a - Math.PI / 2;
+    decor.whale.rotation.z = Math.sin(t * 0.5) * 0.06;
+  }
+  const g = decor.glow;
+  if (g.ring) {
+    const pulse = 0.5 + 0.5 * Math.sin(t * 2.4);
+    g.ring.scale.setScalar(1 + pulse * 0.18);
+    g.ring.material.opacity = 0.3 + pulse * 0.35;
+    g.ring.rotation.z = t * 0.9;
+    g.ring2.scale.setScalar(1 + (1 - pulse) * 0.14);
+    g.ring2.material.opacity = 0.12 + (1 - pulse) * 0.2;
+    g.beam.material.opacity = 0.04 + pulse * 0.05;
+    g.halo.intensity = 1.4 + pulse * 1.4;
+  }
+}
+
 // Particles
 const particles = [];
 const particleGeo = new THREE.SphereGeometry(0.08, 6, 6);
@@ -112,6 +312,42 @@ function spawnParticles(pos, color, count, speed) {
     const vel = new THREE.Vector3((Math.random() - 0.5) * speed, Math.random() * speed, (Math.random() - 0.5) * speed);
     scene.add(m);
     particles.push({ mesh: m, vel, life: 1.0 });
+  }
+}
+
+// Confetti: the win celebration. Separate from the block-break particles because it lives
+// much longer, spins on all three axes and ignores the flip.
+const confetti = [];
+const confettiGeo = new THREE.PlaneGeometry(0.26, 0.14);
+const confettiColours = [0xffd23f, 0xff8a00, 0x7c5cff, 0x5aa9e6, 0x3aa89a, 0xff5c8a, 0xfff4e6];
+function spawnConfetti(origin) {
+  for (let i = 0; i < 110; i++) {
+    const mat = new THREE.MeshBasicMaterial({ color: confettiColours[i % confettiColours.length], side: THREE.DoubleSide });
+    const m = new THREE.Mesh(confettiGeo, mat);
+    m.position.set(origin.x + (Math.random() - 0.5) * 7, origin.y + 1.6 + Math.random() * 2.6, origin.z + (Math.random() - 0.5) * 7);
+    scene.add(m);
+    confetti.push({
+      mesh: m,
+      vel: new THREE.Vector3((Math.random() - 0.5) * 3.4, 2.2 + Math.random() * 3.4, (Math.random() - 0.5) * 3.4),
+      spin: new THREE.Vector3(Math.random() * 7, Math.random() * 7, Math.random() * 7),
+      life: 4 + Math.random() * 2.5,
+    });
+  }
+}
+function clearConfetti() {
+  for (const c of confetti) { scene.remove(c.mesh); c.mesh.material.dispose(); }
+  confetti.length = 0;
+}
+function updateConfetti(dt) {
+  for (let i = confetti.length - 1; i >= 0; i--) {
+    const c = confetti[i];
+    c.life -= dt;
+    c.vel.y -= 4.2 * dt;
+    c.mesh.position.addScaledVector(c.vel, dt);
+    c.mesh.rotation.x += c.spin.x * dt;
+    c.mesh.rotation.y += c.spin.y * dt;
+    c.mesh.rotation.z += c.spin.z * dt;
+    if (c.life <= 0) { scene.remove(c.mesh); c.mesh.material.dispose(); confetti.splice(i, 1); }
   }
 }
 
@@ -172,6 +408,9 @@ let startTime = 0;
 let runTime = 0;
 let tide = 0;
 let lastTarget = null;
+let prevDeposited = 0;
+let prevCarried = 0;
+let airTime = 0;
 window.__lastTarget = null;
 
 // Paint the hotbar with the colours it holds.
@@ -181,10 +420,43 @@ window.__lastTarget = null;
     const slot = slots[i];
     const info = BLOCK_INFO[id];
     if (!slot || !info) return;
-    slot.style.background = '#' + (info.color ?? info.colour).toString(16).padStart(6, '0');
+    const swatch = slot.querySelector('.hb-swatch') || slot;
+    swatch.style.background = '#' + (info.color ?? info.colour).toString(16).padStart(6, '0');
     slot.title = info.name;
   });
 }
+
+// Twelve diamond pips for the shard counter, and the same row on the win card.
+const shardPips = [];
+const winPips = [];
+function buildPips(host, out) {
+  if (!host) return;
+  host.textContent = '';
+  for (let i = 0; i < SHARD_TOTAL; i++) {
+    const d = document.createElement('span');
+    d.className = 'diamond';
+    host.appendChild(d);
+    out.push(d);
+  }
+}
+buildPips(document.getElementById('shards'), shardPips);
+buildPips(document.getElementById('win-shards'), winPips);
+
+const hudEl = {
+  shardCount: document.getElementById('shard-count'),
+  shardText: document.getElementById('shard-count-text'),
+  carry: document.getElementById('carry-count'),
+  hotbar: document.getElementById('hotbar'),
+  hotbarLabel: document.getElementById('hotbar-label'),
+  gravity: document.getElementById('gravity-arrow'),
+  tideTimer: document.getElementById('tide-timer'),
+  tideFill: document.getElementById('tide-fill'),
+  tiltFill: document.getElementById('tilt-fill'),
+  breathFill: document.getElementById('breath-fill'),
+  invLine: document.getElementById('inv-line'),
+  prompt: document.getElementById('prompt'),
+  fps: document.getElementById('fps'),
+};
 
 // Input
 const keys = {};
@@ -365,6 +637,10 @@ function restart() {
   tide = 0;
   lastTarget = null;
   window.__lastTarget = null;
+  prevDeposited = 0;
+  prevCarried = 0;
+  airTime = 0;
+  clearConfetti();
   renderer.shadowMap.needsUpdate = true;
   mode = 'playing';
   setMode('playing');
@@ -487,6 +763,9 @@ function tryDeposit() {
   if (player.deposited >= SHARD_TOTAL) {
     mode = 'win';
     setMode('win');
+    const fwd = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
+    spawnConfetti(player.pos.clone().addScaledVector(fwd, 4));
+    spawnParticles(new THREE.Vector3(beacon.x + 0.5, beacon.y + 2, beacon.z + 0.5), 0xffd23f, 60, 8);
     const t = runTime;
     const mm = Math.floor(t / 60);
     const ss = Math.floor(t % 60);
@@ -579,6 +858,8 @@ function updatePlayer(dt) {
   if (isSolid(world.get(Math.floor(player.pos.x), Math.floor(checkY), Math.floor(player.pos.z)))) {
     player.onGround = true;
   }
+  if (player.onGround) airTime = 0;
+  else airTime = Math.min(3, airTime + dt);
 
   // void check
   if (player.pos.y < -30 || player.pos.y > 120) {
@@ -598,7 +879,10 @@ function updatePlayer(dt) {
       sh.collected = true;
       if (sh.mesh) { scene.remove(sh.mesh); sh.mesh = null; }
       player.carried++;
+      // A two-colour burst plus a fast sparkle ring: pickup should feel like a small firework.
       spawnParticles(sh.pos.clone(), 0xffb347, 30, 6);
+      spawnParticles(sh.pos.clone(), 0xfff4e6, 14, 4);
+      spawnParticles(sh.pos.clone(), 0x7c5cff, 8, 8);
     }
   }
 
@@ -624,24 +908,149 @@ function updateMining(dt) {
   }
 }
 
+// Minimap: a real top-down read of the world — island footprints from ISLANDS, live shard
+// entities and the Beacon's own block position — not decorative art.
+const minimapCanvas = document.getElementById('minimap');
+const mmCtx = minimapCanvas ? minimapCanvas.getContext('2d') : null;
+let mmLastDraw = 0;
+function drawMinimap(now) {
+  if (!mmCtx || now - mmLastDraw < 120) return;
+  mmLastDraw = now;
+  const w = minimapCanvas.width, h = minimapCanvas.height;
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const isl of ISLANDS) {
+    minX = Math.min(minX, isl.pos.x - isl.radius);
+    maxX = Math.max(maxX, isl.pos.x + isl.radius);
+    minZ = Math.min(minZ, isl.pos.z - isl.radius);
+    maxZ = Math.max(maxZ, isl.pos.z + isl.radius);
+  }
+  const pad = 10;
+  const scale = Math.min((w - pad * 2) / (maxX - minX), (h - pad * 2) / (maxZ - minZ));
+  const ox = (w - (maxX - minX) * scale) / 2;
+  const oz = (h - (maxZ - minZ) * scale) / 2;
+  const sx = (x) => ox + (x - minX) * scale;
+  const sz = (z) => oz + (z - minZ) * scale;
+  mmCtx.clearRect(0, 0, w, h);
+  const bg = mmCtx.createLinearGradient(0, 0, 0, h);
+  bg.addColorStop(0, 'rgba(26,42,58,0.92)');
+  bg.addColorStop(1, 'rgba(52,36,48,0.92)');
+  mmCtx.fillStyle = bg;
+  mmCtx.fillRect(0, 0, w, h);
+  mmCtx.strokeStyle = 'rgba(154,215,232,0.09)';
+  mmCtx.lineWidth = 1;
+  for (let gx = 0; gx < w; gx += 26) { mmCtx.beginPath(); mmCtx.moveTo(gx, 0); mmCtx.lineTo(gx, h); mmCtx.stroke(); }
+  for (let gz = 0; gz < h; gz += 26) { mmCtx.beginPath(); mmCtx.moveTo(0, gz); mmCtx.lineTo(w, gz); mmCtx.stroke(); }
+  for (const isl of ISLANDS) {
+    const cx = sx(isl.pos.x), cz = sz(isl.pos.z), r = isl.radius * scale;
+    mmCtx.beginPath();
+    mmCtx.arc(cx, cz, r, 0, Math.PI * 2);
+    mmCtx.fillStyle = isl.id === 'hero' ? 'rgba(58,168,154,0.95)' : 'rgba(58,132,150,0.88)';
+    mmCtx.fill();
+    mmCtx.lineWidth = 1.5;
+    mmCtx.strokeStyle = 'rgba(220,245,255,0.55)';
+    mmCtx.stroke();
+    if (r > 10) {
+      mmCtx.fillStyle = 'rgba(255,244,230,0.75)';
+      mmCtx.font = '600 8px Trebuchet MS, sans-serif';
+      mmCtx.textAlign = 'center';
+      mmCtx.fillText(isl.name.replace(' Isle', ''), cx, cz + 3);
+    }
+  }
+  for (const sh of shardEntities) {
+    if (sh.collected) continue;
+    mmCtx.beginPath();
+    mmCtx.arc(sx(sh.pos.x), sz(sh.pos.z), 2.2, 0, Math.PI * 2);
+    mmCtx.fillStyle = '#ffd23f';
+    mmCtx.fill();
+  }
+  const b = world.beaconPos;
+  const pulse = 0.5 + 0.5 * Math.sin(now / 260);
+  const bx = sx(b.x + 0.5), bz = sz(b.z + 0.5);
+  mmCtx.save();
+  mmCtx.translate(bx, bz);
+  mmCtx.rotate(Math.PI / 4);
+  mmCtx.fillStyle = '#ffd23f';
+  const bs = 3.4 + pulse * 1.4;
+  mmCtx.fillRect(-bs, -bs, bs * 2, bs * 2);
+  mmCtx.restore();
+  const px = sx(player.pos.x), pz = sz(player.pos.z);
+  const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
+  mmCtx.beginPath();
+  mmCtx.moveTo(px + fx * 7, pz + fz * 7);
+  mmCtx.lineTo(px - fx * 4 - fz * 4.5, pz - fz * 4 + fx * 4.5);
+  mmCtx.lineTo(px - fx * 4 + fz * 4.5, pz - fz * 4 - fx * 4.5);
+  mmCtx.closePath();
+  mmCtx.fillStyle = '#fff4e6';
+  mmCtx.fill();
+  mmCtx.lineWidth = 1.5;
+  mmCtx.strokeStyle = '#2a1a10';
+  mmCtx.stroke();
+  mmCtx.fillStyle = 'rgba(255,244,230,0.8)';
+  mmCtx.font = '900 9px Trebuchet MS, sans-serif';
+  mmCtx.textAlign = 'center';
+  mmCtx.fillText('N', w - 9, 12);
+}
+
 // Update HUD
+function popCounter() {
+  if (!hudEl.shardCount) return;
+  hudEl.shardCount.classList.remove('pop');
+  void hudEl.shardCount.offsetWidth; // restart the CSS animation
+  hudEl.shardCount.classList.add('pop');
+}
 function updateHUD() {
-  document.getElementById('shard-count').textContent = `Shards ${player.deposited}/12`;
-  const carryEl = document.getElementById('carry-count');
-  if (carryEl) carryEl.textContent = `Carrying ${player.carried}/${BEACON_CAPACITY}`;
-  const slots = document.getElementById('hotbar').children;
-  for (let i = 0; i < slots.length; i++) slots[i].classList.toggle('selected', i === player.selected);
+  // Shard pips + exact readout.
+  for (let i = 0; i < shardPips.length; i++) shardPips[i].classList.toggle('on', i < player.deposited);
+  for (let i = 0; i < winPips.length; i++) winPips[i].classList.toggle('on', i < player.deposited);
+  if (hudEl.shardText) hudEl.shardText.innerHTML = `${player.deposited}<small>/${SHARD_TOTAL} delivered</small>`;
+  if (player.deposited !== prevDeposited || player.carried !== prevCarried) {
+    popCounter();
+    prevDeposited = player.deposited;
+    prevCarried = player.carried;
+  }
+  if (hudEl.carry) {
+    hudEl.carry.textContent = `Carrying ${player.carried}/${BEACON_CAPACITY}`;
+    hudEl.carry.classList.toggle('full', player.carried >= BEACON_CAPACITY);
+  }
+
+  // Hotbar: active slot highlight, block name and stack counts.
+  const slots = hudEl.hotbar ? hudEl.hotbar.children : [];
+  for (let i = 0; i < slots.length; i++) {
+    slots[i].classList.toggle('selected', i === player.selected);
+    const countEl = slots[i].querySelector('.hb-count');
+    if (countEl) countEl.textContent = player.inventory[HOTBAR[i]] || 0;
+  }
+  const activeInfo = BLOCK_INFO[HOTBAR[player.selected]];
+  if (hudEl.hotbarLabel) hudEl.hotbarLabel.textContent = `${activeInfo ? activeInfo.name : 'Block'} · ${player.inventory[HOTBAR[player.selected]] || 0}`;
+
   const inv = player.inventory;
-  document.getElementById('inv-line').textContent = `Inv: G${inv[1] || 0} D${inv[2] || 0} S${inv[3] || 0} W${inv[4] || 0} P${inv[8] || 0}`;
-  document.getElementById('gravity-arrow').textContent = gravityState === 'down' ? '↓' : '↑';
-  document.getElementById('tide-timer').textContent = `Tide ${tide.toFixed(1)}`;
-  const pct = (tide / TIDE_CYCLE) * 100;
-  document.getElementById('tide-fill').style.width = pct + '%';
-  // offscreen / prompt
-  const prompt = document.getElementById('prompt');
-  if (player.carried >= 4) prompt.textContent = 'Full! Deposit at Beacon (E)';
-  else if (player.deposited >= 11) prompt.textContent = 'One more shard to open the Sky Gate!';
-  else prompt.textContent = '';
+  if (hudEl.invLine) hudEl.invLine.textContent = `G${inv[1] || 0}  D${inv[2] || 0}  S${inv[3] || 0}  W${inv[4] || 0}  P${inv[8] || 0}`;
+
+  // Gravity pill + tide bar.
+  if (hudEl.gravity) {
+    const up = gravityState === 'up';
+    hudEl.gravity.textContent = up ? 'GRAVITY UP ▲' : 'GRAVITY DOWN ▼';
+    hudEl.gravity.classList.toggle('up', up);
+    hudEl.gravity.classList.toggle('down', !up);
+  }
+  if (hudEl.tideTimer) hudEl.tideTimer.innerHTML = `Sky Tide <span>${tide.toFixed(1)}s / ${TIDE_CYCLE}s</span>`;
+  if (hudEl.tideFill) hudEl.tideFill.style.width = ((tide / TIDE_CYCLE) * 100).toFixed(1) + '%';
+
+  // Flip readiness and time spent off the ground, both measured, never invented.
+  if (hudEl.tiltFill) {
+    const left = Math.max(0, (flipReadyAt - performance.now()) / (FLIP_COOLDOWN * 1000));
+    hudEl.tiltFill.style.width = Math.round((1 - Math.min(1, left)) * 100) + '%';
+  }
+  if (hudEl.breathFill) hudEl.breathFill.style.width = Math.round(Math.min(1, airTime / 2.5) * 100) + '%';
+
+  // Offscreen / prompt.
+  const prompt = hudEl.prompt;
+  if (prompt) {
+    if (mode !== 'playing') prompt.textContent = '';
+    else if (player.carried >= BEACON_CAPACITY) prompt.textContent = 'Full! Deposit at the Beacon (E)';
+    else if (player.deposited >= SHARD_TOTAL - 1) prompt.textContent = 'One more shard to open the Sky Gate!';
+    else prompt.textContent = '';
+  }
   // lastTarget
   window.__lastTarget = lastTarget;
   // update lastTarget from pickBlock (lightweight)
@@ -669,11 +1078,15 @@ Object.defineProperty(window, '__upfall', {
     gravity: gravityState,
     tide: tide,
     carried: player.carried,
+    fps: fpsValue,
   }),
 });
 
 // Game loop
 let lastTime = performance.now();
+let fpsFrames = 0;
+let fpsSince = performance.now();
+let fpsValue = 0;
 function loop() {
   requestAnimationFrame(loop);
   const now = performance.now();
@@ -681,10 +1094,20 @@ function loop() {
   lastTime = now;
   if (dt > 0.1) dt = 0.1;
 
+  // Measured frame rate: frames over elapsed wall-clock time, refreshed about twice a second.
+  fpsFrames++;
+  if (now - fpsSince >= 500) {
+    fpsValue = Math.round((fpsFrames * 1000) / (now - fpsSince));
+    fpsFrames = 0;
+    fpsSince = now;
+    if (hudEl.fps) hudEl.fps.textContent = `${fpsValue} FPS`;
+  }
+
   // tide
   if (mode === 'playing') {
     tide += dt;
     if (tide > TIDE_CYCLE) tide -= TIDE_CYCLE;
+    runTime = now / 1000 - startTime;
   }
 
   // flip
@@ -707,7 +1130,13 @@ function loop() {
   for (const c of clouds) {
     c.position.x += dt * 2;
     if (c.position.x > 100) c.position.x = -100;
+    c.position.y += Math.sin(now / 2600 + c.position.z) * dt * 0.35;
   }
+
+  // Decorative life (birds, butterflies, whale, beacon halo) and win confetti. Scenery only:
+  // none of it can touch the player, the blocks or the win/lose rules.
+  updateDecor(now, dt);
+  updateConfetti(dt);
 
   // update
   if (mode === 'playing') {
@@ -723,6 +1152,7 @@ function loop() {
   }
 
   updateHUD();
+  drawMinimap(now);
 
   // camera fov roll handled in flip; apply roll to rig already
   if (!flipping) {
