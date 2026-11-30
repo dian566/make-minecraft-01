@@ -37,7 +37,8 @@
   #hud.active { display: block; }
   .hud-box { position: absolute; background: rgba(255, 244, 230, 0.78); border: 2px solid var(--brown);
     border-radius: 10px; padding: 6px 10px; font-size: 0.9rem; color: var(--brown); }
-  #shard-count, #hud-shards { top: 12px; left: 12px; }
+  #shard-count { top: 12px; left: 12px; }
+  #carry-count { top: 44px; left: 12px; }
   #gravity-arrow { top: 12px; right: 12px; font-size: 1.6rem; }
   #tide-timer { top: 56px; right: 12px; min-width: 120px; }
   #tide-bar { position: absolute; top: 84px; right: 12px; width: 120px; height: 8px;
@@ -50,8 +51,10 @@
   #inv-line { bottom: 44px; left: 12px; }
   #hotbar { bottom: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; }
   .hotbar-slot { width: 44px; height: 44px; border: 2px solid var(--brown); border-radius: 8px;
-    background: rgba(255,244,230,0.78); display: flex; align-items: center; justify-content: center;
-    font-size: 0.7rem; font-weight: 700; }
+    background: rgba(255,244,230,0.78); display: flex; align-items: flex-end; justify-content: center;
+    font-size: 0.7rem; font-weight: 700; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,0.8);
+    padding-bottom: 2px; }
+  .hotbar-slot.selected { border-color: var(--accent); box-shadow: 0 0 0 3px var(--yellow); }
   #hint { bottom: 72px; left: 50%; transform: translateX(-50%); max-width: 80vw; text-align: center;
     font-size: 0.85rem; color: var(--brown-soft); }
   #prompt { top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 1rem; font-weight: 700;
@@ -110,17 +113,11 @@
 </div>
 
 <div id="hud" class="overlay">
-  <div id="grade" class="hud-box">Grade A</div>
   <div id="shard-count" class="hud-box" data-testid="shard-count">Shards 0/12</div>
-  <div id="hud-shards" class="hud-box" data-testid="hud-shards">0/12</div>
-  <div id="shards" class="hud-box" style="top:40px;left:12px;">shards</div>
+  <div id="carry-count" class="hud-box">Carrying 0</div>
   <div id="gravity-arrow" class="hud-box">↓</div>
   <div id="tide-timer" class="hud-box">Tide 0.0</div>
   <div id="tide-bar"><div id="tide-fill"></div></div>
-  <div id="tilt-gauge" class="hud-box">Tilt <span id="tilt-fill"></span></div>
-  <div id="tilt-fill"></div>
-  <div id="breath" class="hud-box">Breath <span id="breath-fill"></span></div>
-  <div id="breath-fill"></div>
   <div id="inv-line" class="hud-box">Inv: G0 D0 S0 W0 P0</div>
   <div id="hotbar">
     <div class="hotbar-slot">1</div>
@@ -129,12 +126,8 @@
     <div class="hotbar-slot">4</div>
     <div class="hotbar-slot">5</div>
   </div>
-  <div id="hint" class="hud-box" style="background:transparent;border:none;">hint</div>
-  <div id="prompt" class="hud-box" style="background:transparent;border:none;">prompt</div>
+  <div id="prompt" class="hud-box" style="background:transparent;border:none;"></div>
   <div id="danger-panel" class="hud-box">DANGER</div>
-  <div id="offscreen"></div>
-  <div id="progress-arc"></div>
-  <div id="progress-ring"></div>
   <div id="crosshair"></div>
 </div>
 

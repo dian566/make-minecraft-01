@@ -261,15 +261,16 @@ export function createWorld(scene) {
     if (get(beaconPos.x + dx, heroTop, beaconPos.z + dz) === 0) setBlock(beaconPos.x + dx, heroTop, beaconPos.z + dz, BLOCK.PLANK);
   }
 
-  // Spawn deck: a plank pier north of the Beacon, level with the plaza. The island falls away
-  // there, and standing on the slope made the opening frame a wall of dirt.
-  for (let x = -2; x <= 2; x++) {
-    for (let z = -8; z <= -3; z++) {
-      if (get(x, heroTop, z) === 0) setBlock(x, heroTop, z, BLOCK.PLANK);
+  // Spawn plaza: level the ground north of the Beacon up to the plateau height. The island
+  // falls away there, and spawning on the slope framed a wall of dirt instead of the plaza.
+  for (let x = -3; x <= 3; x++) {
+    for (let z = -9; z <= -3; z++) {
+      let top = heroTop + 4;
+      while (top > -6 && get(x, top, z) === 0) top--;
+      if (top >= heroTop) continue;
+      for (let y = top + 1; y < heroTop; y++) setBlock(x, y, z, BLOCK.DIRT);
+      setBlock(x, heroTop, z, BLOCK.GRASS);
     }
-  }
-  for (const [px, pz] of [[-2, -8], [2, -8], [-2, -3], [2, -3]]) {
-    for (let y = heroTop - 1; y > heroTop - 6 && get(px, y, pz) === 0; y--) setBlock(px, y, pz, BLOCK.SKYWOOD);
   }
 
   // Twelve shards across the five islands, on the surface and clear of any block.

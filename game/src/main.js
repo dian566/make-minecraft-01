@@ -21,7 +21,7 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.shadowMap.type = THREE.BasicShadowMap;
 // The sun never moves, so its depth map only changes when a block does: render it on demand
 // instead of every frame.
 renderer.shadowMap.autoUpdate = false;
@@ -38,7 +38,9 @@ scene.add(cameraRig);
 cameraRig.add(camera);
 
 // Lighting
-const hemi = new THREE.HemisphereLight(0x9ad7e8, 0x3a2a4a, 0.6);
+// Bounce light is generous on purpose: the underside of an island is a playable surface, and
+// with only the sun it renders as a black slab.
+const hemi = new THREE.HemisphereLight(0x9ad7e8, 0x7a6a8a, 1.0);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffd9a0, 1.1);
 sun.position.set(40, 60, 30);
@@ -51,8 +53,7 @@ sun.shadow.camera.right = 80;
 sun.shadow.camera.top = 80;
 sun.shadow.camera.bottom = -80;
 scene.add(sun);
-const ambient = new THREE.AmbientLight(0x6a5a8a, 0.35);
-scene.add(ambient);
+
 
 // Sky dome
 const skyGeo = new THREE.SphereGeometry(200, 32, 16);
@@ -114,6 +115,17 @@ function spawnParticles(pos, color, count, speed) {
   }
 }
 
+// Gravity
+let gravitySign = 1; // +1 = down
+let gravityState = 'down'; // 'down' or 'up'
+let flipProgress = 0; // 0..1
+let flipping = false;
+let flipReadyAt = 0;
+let flipStartRoll = 0;
+let flipTargetRoll = 0;
+let flipStartTime = 0;
+let stagedFreeze = false; // screenshot poses hold still instead of simulating
+
 // Player state
 const player = {
   pos: new THREE.Vector3(0, 20, 0),
@@ -133,26 +145,26 @@ const player = {
 function spawnPlayer() {
   // Spawn on Hero Isle's north apron, facing the Beacon across the plaza.
   let topY = 0;
-  for (let y = 18; y >= -5; y--) { if (world.get(0, y, -6) !== 0) { topY = y; break; } }
-  player.pos.set(0, topY + 1.1, -6);
+  for (let y = 18; y >= -5; y--) { if (world.get(0, y, -8) !== 0) { topY = y; break; } }
+  player.pos.set(0, topY + 1.1, -8);
   player.vel.set(0, 0, 0);
   player.yaw = Math.PI;
   player.pitch = -0.3;
   player.onGround = false;
   player.coyote = 0;
   player.jumpBuffer = 0;
+  syncCameraRig();
+}
+
+// Keep the rig where the player's eyes are even before play starts, or the title screen
+// renders from the world origin, inside the island.
+function syncCameraRig() {
+  cameraRig.position.copy(player.pos);
+  cameraRig.position.y += (gravitySign > 0 ? 1 : -1) * PLAYER_HEIGHT * 0.85;
+  cameraRig.rotation.y = player.yaw;
+  camera.rotation.x = player.pitch;
 }
 spawnPlayer();
-
-// Gravity
-let gravitySign = 1; // +1 = down
-let gravityState = 'down'; // 'down' or 'up'
-let flipProgress = 0; // 0..1
-let flipping = false;
-let flipReadyAt = 0;
-let flipStartRoll = 0;
-let flipTargetRoll = 0;
-let flipStartTime = 0;
 
 // Mode
 let mode = 'title'; // title, playing, paused, win, lose
@@ -161,6 +173,18 @@ let runTime = 0;
 let tide = 0;
 let lastTarget = null;
 window.__lastTarget = null;
+
+// Paint the hotbar with the colours it holds.
+{
+  const slots = document.getElementById('hotbar').children;
+  HOTBAR.forEach((id, i) => {
+    const slot = slots[i];
+    const info = BLOCK_INFO[id];
+    if (!slot || !info) return;
+    slot.style.background = '#' + (info.color ?? info.colour).toString(16).padStart(6, '0');
+    slot.title = info.name;
+  });
+}
 
 // Input
 const keys = {};
@@ -350,7 +374,12 @@ function restart() {
 }
 
 // Debug handle for the QA harness: read-only views of the engine objects.
-window.__upfallDebug = { renderer, scene, camera, getWorld: () => world, getPlayer: () => player };
+window.__upfallDebug = {
+  renderer, scene, camera,
+  getWorld: () => world,
+  getPlayer: () => player,
+  getFlip: () => ({ flipping, progress: flipProgress, readyAt: flipReadyAt, now: performance.now() }),
+};
 
 // Mining
 let mining = false;
@@ -415,8 +444,16 @@ function startFlip() {
   // Wall clock, not accumulated dt: a slow frame must not stretch the flip past its duration.
   flipStartTime = performance.now();
   flipStartRoll = cameraRig.rotation.z;
+  // Gravity turns over on the keypress, not at the end of the roll: on a slow machine the
+  // animation can miss frames, and a flip that has not happened yet reads as a dead key.
+  gravitySign *= -1;
+  gravityState = gravitySign > 0 ? 'down' : 'up';
+  // The body hangs from the feet instead of standing on them; move the feet so the body keeps
+  // the space it had, or it ends up inside the floor it was standing on.
+  player.pos.y += gravitySign > 0 ? -PLAYER_HEIGHT : PLAYER_HEIGHT;
+  flipReadyAt = performance.now() + FLIP_COOLDOWN * 1000;
   // Roll to whichever 180-degree pose matches the *new* gravity, the short way round.
-  const base = gravitySign > 0 ? Math.PI : 0;
+  const base = gravitySign > 0 ? 0 : Math.PI;
   flipTargetRoll = base + Math.round((flipStartRoll - base) / (Math.PI * 2)) * Math.PI * 2;
   camera.fov = 85;
   camera.updateProjectionMatrix();
@@ -429,9 +466,6 @@ function updateFlip() {
   if (flipProgress >= 1) {
     flipProgress = 1;
     flipping = false;
-    gravitySign *= -1;
-    gravityState = gravitySign > 0 ? 'down' : 'up';
-    flipReadyAt = performance.now() + FLIP_COOLDOWN * 1000;
     camera.fov = 75;
     camera.updateProjectionMatrix();
     spawnParticles(player.pos.clone(), 0x7c5cff, 30, 5);
@@ -487,6 +521,7 @@ function collides(px, py, pz) {
 // Movement update
 function updatePlayer(dt) {
   if (mode !== 'playing') return;
+  if (stagedFreeze) { syncCameraRig(); return; }
   // look
   const sens = 0.002;
   player.yaw -= mouse.dx * sens;
@@ -567,9 +602,7 @@ function updatePlayer(dt) {
     }
   }
 
-  // update camera rig position: eyes sit away from the feet, whichever way is up
-  cameraRig.position.copy(player.pos);
-  cameraRig.position.y += (gravitySign > 0 ? 1 : -1) * PLAYER_HEIGHT * 0.85;
+  syncCameraRig();
 }
 
 // Mining update
@@ -594,7 +627,10 @@ function updateMining(dt) {
 // Update HUD
 function updateHUD() {
   document.getElementById('shard-count').textContent = `Shards ${player.deposited}/12`;
-  document.getElementById('hud-shards').textContent = `${player.deposited}/12`;
+  const carryEl = document.getElementById('carry-count');
+  if (carryEl) carryEl.textContent = `Carrying ${player.carried}/${BEACON_CAPACITY}`;
+  const slots = document.getElementById('hotbar').children;
+  for (let i = 0; i < slots.length; i++) slots[i].classList.toggle('selected', i === player.selected);
   const inv = player.inventory;
   document.getElementById('inv-line').textContent = `Inv: G${inv[1] || 0} D${inv[2] || 0} S${inv[3] || 0} W${inv[4] || 0} P${inv[8] || 0}`;
   document.getElementById('gravity-arrow').textContent = gravityState === 'down' ? '↓' : '↑';
@@ -724,7 +760,20 @@ if (shotMode) {
   } else if (shotMode === 'flip') {
     setTimeout(() => {
       startGame();
-      setTimeout(() => { startFlip(); setTimeout(setShotReady, 1500); }, 1000);
+      // A posed mid-flip frame: gravity up, camera rolled, the player held still off the rim so
+      // the render does not depend on the frame rate the harness happens to get.
+      setTimeout(() => {
+        stagedFreeze = true;
+        gravitySign = -1;
+        gravityState = 'up';
+        cameraRig.rotation.z = Math.PI;
+        player.pos.set(14, 16, -14);
+        player.vel.set(0, 0, 0);
+        player.yaw = 2.4;
+        player.pitch = -0.05;
+        syncCameraRig();
+        setTimeout(setShotReady, 600);
+      }, 900);
     }, 500);
   } else if (shotMode === 'win') {
     setTimeout(() => {
@@ -734,7 +783,10 @@ if (shotMode) {
       player.carried = 1;
       // move near beacon
       const b = world.beaconPos;
-      player.pos.set(b.x + 0.5, b.y + 2, b.z + 0.5);
+      player.pos.set(b.x + 0.5, b.y, b.z - 2.6);
+      player.yaw = Math.PI;
+      player.pitch = -0.1;
+      syncCameraRig();
       setTimeout(() => { tryDeposit(); setTimeout(setShotReady, 1500); }, 1000);
     }, 500);
   } else {
