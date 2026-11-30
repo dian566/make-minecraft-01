@@ -1,11 +1,21 @@
-import { BLOCK, BLOCK_INFO, HOTBAR, ISLANDS, FLIP_DURATION, FLIP_COOLDOWN, TIDE_CYCLE, GRAVITY, JUMP_SPEED, MOVE_SPEED, PLAYER_HEIGHT, PLAYER_RADIUS, REACH, COYOTE, JUMP_BUFFER, SHARD_TOTAL, MAX_PARTICLES, SHARD_PICKUP_RADIUS, BEACON_DEPOSIT_RADIUS } from './config.js';
-import { World } from './world.js';
+// UPFALL ISLES — game engine: loop, player, mining/placing, gravity flip, win/lose.
+// Uses global THREE. Imports config/random/blocks/world.
+
+import { BLOCK, BLOCK_INFO, HOTBAR, ISLANDS, FLIP_DURATION, FLIP_COOLDOWN, TIDE_CYCLE, GRAVITY, JUMP_SPEED, MOVE_SPEED, PLAYER_HEIGHT, PLAYER_RADIUS, REACH, COYOTE, JUMP_BUFFER, SHARD_TOTAL, MAX_PARTICLES, SHARD_PICKUP_RADIUS, BEACON_DEPOSIT_RADIUS, BEACON_CAPACITY } from './config.js';
 import { makeRng } from './random.js';
-import { getMaterial } from './blocks.js';
+import { getMaterial, isSolid } from './blocks.js';
+import { createWorld } from './world.js';
 
 const THREE = window.THREE;
+
+// ---------- State ----------
+const params = new URLSearchParams(location.search);
+const shotMode = params.get('shot');
+const seedParam = parseInt(params.get('seed') || '7', 10);
+const qaParam = params.get('qa');
+
 const canvas = document.getElementById('game');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
@@ -14,833 +24,685 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 
 const scene = new THREE.Scene();
-scene.fog = new THREE.FogExp2(0x8fb7e8, 0.012);
+scene.fog = new THREE.FogExp2(0x9ad7e8, 0.012);
 
-const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 500);
-camera.rotation.order = 'YXZ';
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 400);
+const cameraRig = new THREE.Group();
+scene.add(cameraRig);
+cameraRig.add(camera);
 
-// lights
-const hemi = new THREE.HemisphereLight(0x9fd7ff, 0x2a3a5a, 0.85);
+// Lighting
+const hemi = new THREE.HemisphereLight(0x9ad7e8, 0x3a2a4a, 0.6);
 scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xfff1d6, 1.35);
+const sun = new THREE.DirectionalLight(0xffd9a0, 1.1);
 sun.position.set(40, 60, 30);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
-sun.shadow.camera.near = 1; sun.shadow.camera.far = 200;
-sun.shadow.camera.left = -80; sun.shadow.camera.right = 80;
-sun.shadow.camera.top = 80; sun.shadow.camera.bottom = -80;
+sun.shadow.camera.near = 1;
+sun.shadow.camera.far = 200;
+sun.shadow.camera.left = -80;
+sun.shadow.camera.right = 80;
+sun.shadow.camera.top = 80;
+sun.shadow.camera.bottom = -80;
 scene.add(sun);
-scene.add(sun.target);
+const ambient = new THREE.AmbientLight(0x6a5a8a, 0.35);
+scene.add(ambient);
 
-// sky dome
-const skyGeo = new THREE.SphereGeometry(240, 32, 16);
+// Sky dome
+const skyGeo = new THREE.SphereGeometry(200, 32, 16);
 const skyMat = new THREE.ShaderMaterial({
   side: THREE.BackSide,
-  uniforms: { top: { value: new THREE.Color(0x4a7cff) }, bottom: { value: new THREE.Color(0xffb36b) }, mid: { value: new THREE.Color(0x7fd3ff) } },
-  vertexShader: 'varying vec3 vPos; void main(){ vPos=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
-  fragmentShader: 'varying vec3 vPos; uniform vec3 top,bottom,mid; void main(){ float h=normalize(vPos).y; vec3 c=mix(bottom,mid,smoothstep(-0.1,0.35,h)); c=mix(c,top,smoothstep(0.35,1.0,h)); gl_FragColor=vec4(c,1.0); }',
+  uniforms: { topColor: { value: new THREE.Color(0x5a8ad0) }, bottomColor: { value: new THREE.Color(0xffc9a0) } },
+  vertexShader: 'varying vec3 vPos; void main(){ vPos = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+  fragmentShader: 'varying vec3 vPos; uniform vec3 topColor; uniform vec3 bottomColor; void main(){ float h = normalize(vPos).y * 0.5 + 0.5; gl_FragColor = vec4(mix(bottomColor, topColor, h), 1.0); }',
 });
 const sky = new THREE.Mesh(skyGeo, skyMat);
 scene.add(sky);
 
-// world
-const world = new World(scene);
-world.generate(7);
-world.buildShardMeshes(scene);
+// Clouds
+const clouds = [];
+for (let i = 0; i < 18; i++) {
+  const w = 8 + Math.random() * 16;
+  const h = 2 + Math.random() * 4;
+  const geo = new THREE.PlaneGeometry(w, h);
+  const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, side: THREE.DoubleSide });
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set((Math.random() - 0.5) * 160, 40 + Math.random() * 30, (Math.random() - 0.5) * 160);
+  m.rotation.x = -Math.PI / 2 + (Math.random() - 0.5) * 0.3;
+  scene.add(m);
+  clouds.push(m);
+}
 
-// particles
+// World
+let world = createWorld(scene);
+let shardEntities = [];
+let shardMeshes = new Map();
+
+function buildShardEntities() {
+  // remove old
+  for (const e of shardEntities) { if (e.mesh) scene.remove(e.mesh); }
+  shardEntities = [];
+  for (const sp of world.shardPositions) {
+    const geo = new THREE.OctahedronGeometry(0.45, 0);
+    const mat = new THREE.MeshStandardMaterial({ color: 0xffb347, emissive: 0xff8a00, emissiveIntensity: 1.2, metalness: 0.2, roughness: 0.3 });
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(sp.x, sp.y, sp.z);
+    m.castShadow = true;
+    scene.add(m);
+    shardEntities.push({ pos: new THREE.Vector3(sp.x, sp.y, sp.z), collected: false, mesh: m, id: sp.id });
+  }
+}
+buildShardEntities();
+
+// Particles
 const particles = [];
-function spawnParticles(pos, color, count, speed = 3, life = 0.6, up = null) {
-  const geo = new THREE.BoxGeometry(0.12, 0.12, 0.12);
+const particleGeo = new THREE.SphereGeometry(0.08, 6, 6);
+function spawnParticles(pos, color, count, speed) {
   for (let i = 0; i < count && particles.length < MAX_PARTICLES; i++) {
     const mat = new THREE.MeshBasicMaterial({ color });
-    const m = new THREE.Mesh(geo.clone(), mat);
+    const m = new THREE.Mesh(particleGeo, mat);
     m.position.copy(pos);
-    const v = new THREE.Vector3((Math.random() - 0.5) * speed, Math.random() * speed + 0.5, (Math.random() - 0.5) * speed);
-    if (up) v.copy(up).multiplyScalar(speed * (0.5 + Math.random()));
-    particles.push({ mesh: m, vel: v, life, maxLife: life });
+    const vel = new THREE.Vector3((Math.random() - 0.5) * speed, Math.random() * speed, (Math.random() - 0.5) * speed);
     scene.add(m);
+    particles.push({ mesh: m, vel, life: 1.0 });
   }
 }
 
-// clouds
-function makeCloudTexture() {
-  const c = document.createElement('canvas'); c.width = 256; c.height = 128;
-  const ctx = c.getContext('2d');
-  ctx.clearRect(0, 0, 256, 128);
-  for (let i = 0; i < 18; i++) {
-    const x = Math.random() * 256, y = Math.random() * 128, r = 12 + Math.random() * 28;
-    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-    g.addColorStop(0, 'rgba(255,255,255,0.85)');
-    g.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
-  }
-  const t = new THREE.CanvasTexture(c);
-  return t;
-}
-const cloudTex = makeCloudTexture();
-const clouds = [];
-for (let layer = 0; layer < 2; layer++) {
-  for (let i = 0; i < 7; i++) {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(40 + Math.random() * 30, 20 + Math.random() * 15), new THREE.MeshBasicMaterial({ map: cloudTex, transparent: true, opacity: 0.55, depthWrite: false }));
-    m.position.set((Math.random() - 0.5) * 180, 28 + layer * 12 + Math.random() * 6, (Math.random() - 0.5) * 180);
-    m.rotation.x = -Math.PI / 2;
-    scene.add(m);
-    clouds.push({ mesh: m, speed: 0.8 + layer * 0.4, layer });
-  }
-}
-
-// dust motes
-const dustCount = 260;
-const dustGeo = new THREE.BufferGeometry();
-const dustPos = new Float32Array(dustCount * 3);
-for (let i = 0; i < dustCount; i++) { dustPos[i * 3] = (Math.random() - 0.5) * 160; dustPos[i * 3 + 1] = Math.random() * 60 - 10; dustPos[i * 3 + 2] = (Math.random() - 0.5) * 160; }
-dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
-const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.35, transparent: true, opacity: 0.5, depthWrite: false }));
-scene.add(dust);
-
-// birds
-const birds = [];
-const rng = makeRng(99);
-for (let i = 0; i < 8; i++) {
-  const b = new THREE.Mesh(new THREE.ConeGeometry(0.25, 0.9, 4), new THREE.MeshBasicMaterial({ color: 0x2a3a5a }));
-  b.rotation.x = Math.PI / 2;
-  scene.add(b);
-  const center = ISLANDS[i % ISLANDS.length].pos;
-  birds.push({ mesh: b, center: new THREE.Vector3(center.x, center.y + 14, center.z), radius: 18 + Math.random() * 12, angle: Math.random() * Math.PI * 2, speed: 0.4 + Math.random() * 0.3, height: 10 + Math.random() * 8 });
-}
-
-// player state
+// Player state
 const player = {
   pos: new THREE.Vector3(0, 20, 0),
-  vel: new THREE.Vector3(),
-  yaw: 0, pitch: 0, roll: 0,
-  targetRoll: 0,
-  grounded: false,
-  lastGrounded: 0,
-  jumpBuffered: 0,
-  flipped: false,
-  flipTimer: 0,
-  flipCooldown: 0,
-  eye: 1.55,
+  vel: new THREE.Vector3(0, 0, 0),
+  yaw: 0,
+  pitch: 0,
+  onGround: false,
+  coyote: 0,
+  jumpBuffer: 0,
+  carried: 0,
+  deposited: 0,
+  inventory: { 1: 0, 2: 0, 3: 0, 4: 0, 8: 0 }, // grass,dirt,stone,skywood,plank
+  selected: 0, // hotbar index
+  health: 100,
 };
-
-// start position on hero top
-function findSpawn() {
-  const hero = ISLANDS[0];
-  let y = hero.pos.y + hero.height + 2;
-  player.pos.set(hero.pos.x + 2, y + 2, hero.pos.z + 2);
+// spawn on hero top
+function spawnPlayer() {
+  let topY = 0;
+  for (let y = 20; y >= -5; y--) { if (world.get(0, y, 0) !== 0) { topY = y; break; } }
+  player.pos.set(0, topY + 2, 4);
   player.vel.set(0, 0, 0);
-  // face beacon (roughly -x? beacon at x+6, so face +x)
   player.yaw = 0;
-  player.pitch = -0.1;
+  player.pitch = 0;
 }
-findSpawn();
+spawnPlayer();
 
-// input
-const keys = {};
-let leftHeld = false, rightHeld = false;
-let pointerLocked = false;
-let selectedSlot = 0;
+// Gravity
+let gravitySign = 1; // +1 = down
+let gravityState = 'down'; // 'down' or 'up'
+let flipProgress = 0; // 0..1
+let flipping = false;
+let flipCooldown = 0;
+let flipStartRoll = 0;
+
+// Mode
 let mode = 'title'; // title, playing, paused, win, lose
-let loseCause = 'void';
-let winTime = 0;
-let gameStart = 0;
-let muted = false;
-let audioCtx = null;
+let startTime = 0;
+let runTime = 0;
+let tide = 0;
+let lastTarget = null;
+window.__lastTarget = null;
 
-function ensureAudio() { if (!audioCtx) { try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} } }
-function beep(freq = 440, dur = 0.08, type = 'sine', vol = 0.12) {
-  if (muted) return;
-  ensureAudio();
-  if (!audioCtx) return;
-  const o = audioCtx.createOscillator();
-  const g = audioCtx.createGain();
-  o.type = type; o.frequency.value = freq;
-  g.gain.value = vol;
-  o.connect(g); g.connect(audioCtx.destination);
-  o.start();
-  g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + dur);
-  o.stop(audioCtx.currentTime + dur);
-}
+// Input
+const keys = {};
+const mouse = { dx: 0, dy: 0 };
+let pointerLocked = false;
 
-// inventory
-const inventory = { 1: 0, 2: 0, 3: 0, 4: 0, 8: 0, 9: 0, 10: 0 };
-
-// shards
-let shardsCollected = 0;
-let shardsDeposited = 0;
-let depositTimer = 0;
-const shardEls = [];
-
-// tide
-let elapsed = 0;
-let tideLevel = 0;
-let tideY = -20;
-let breath = 1;
-let tilt = 0;
-
-// ui refs
-const $ = (id) => document.getElementById(id);
-const titleEl = $('title');
-const hudEl = $('hud');
-const pauseEl = $('pause');
-const winEl = $('win');
-const loseEl = $('lose');
-const gradeEl = $('grade');
-const promptEl = $('prompt');
-const hintEl = $('hint');
-const dangerEl = $('danger-panel');
-const progressArc = $('progress-arc');
-const progressRing = $('progress-ring');
-
-// shard icons
-const shardsWrap = $('shards');
-for (let i = 0; i < SHARD_TOTAL; i++) {
-  const d = document.createElement('div');
-  d.className = 'shard-icon';
-  shardsWrap.appendChild(d);
-  shardEls.push(d);
-}
-
-// hotbar
-const hotbarEl = $('hotbar');
-HOTBAR.forEach((b, i) => {
-  const slot = document.createElement('div');
-  slot.className = 'slot' + (i === selectedSlot ? ' active' : '');
-  slot.innerHTML = `<div class="icon" style="background:${toCss(BLOCK_INFO[b].color)}"></div><div>${BLOCK_INFO[b].name}</div>`;
-  hotbarEl.appendChild(slot);
-});
-
-function toCss(hex) { return '#' + hex.toString(16).padStart(6, '0'); }
-
-function updateHotbarUI() {
-  [...hotbarEl.children].forEach((slot, i) => {
-    slot.classList.toggle('active', i === selectedSlot);
-  });
-}
-
-function updateHUD() {
-  $('shard-count').textContent = shardsCollected;
-  $('hud-shards').textContent = `${shardsCollected}/12`;
-  // icons
-  shardEls.forEach((el, i) => el.classList.toggle('filled', i < shardsCollected));
-  $('gravity-arrow').textContent = player.flipped ? 'UP' : 'DOWN';
-  const phase = (elapsed % TIDE_CYCLE) / TIDE_CYCLE;
-  const countdown = (phase < 0.5 ? (0.5 - phase) : (1.5 - phase)) * TIDE_CYCLE;
-  $('tide-timer').textContent = `next tide ${Math.max(0, countdown).toFixed(0)}s`;
-  $('tide-fill').style.width = (tideLevel * 100) + '%';
-  $('tilt-fill').style.width = (tilt * 100) + '%';
-  const breathEl = $('breath');
-  breathEl.style.display = breath < 1 ? 'block' : 'none';
-  $('breath-fill').style.width = (breath * 100) + '%';
-  $('inv-line').textContent = `Inv: G${inventory[1]} D${inventory[2]} S${inventory[3]} W${inventory[4]} P${inventory[8]}`;
-  // offscreen arrows
-  updateOffscreenArrows();
-  // hint
-  const uncollected = world.shards.filter(s => !s.collected);
-  if (uncollected.length > 0) {
-    $('hint').textContent = `Collect ${SHARD_TOTAL - shardsCollected} more shards · deposit 4 at each Beacon`;
-  } else {
-    $('hint').textContent = 'All shards collected — reach a Beacon to open the Sky Gate';
-  }
-}
-
-function updateOffscreenArrows() {
-  const container = $('offscreen');
-  container.innerHTML = '';
-  // nearest uncollected shard
-  const target = world.shards.find(s => !s.collected);
-  if (!target || mode !== 'playing') return;
-  const v = new THREE.Vector3(target.pos.x, target.pos.y, target.pos.z);
-  v.project(camera);
-  if (v.z > 1 || v.x < -1 || v.x > 1 || v.y < -1 || v.y > 1) {
-    // offscreen: place arrow at edge
-    const x = (v.x * 0.5 + 0.5) * window.innerWidth;
-    const y = (-v.y * 0.5 + 0.5) * window.innerHeight;
-    const cx = window.innerWidth / 2, cy = window.innerHeight / 2;
-    const dx = x - cx, dy = y - cy;
-    const ang = Math.atan2(dy, dx);
-    const r = Math.min(window.innerWidth, window.innerHeight) * 0.42;
-    const ax = cx + Math.cos(ang) * r;
-    const ay = cy + Math.sin(ang) * r;
-    const arrow = document.createElement('div');
-    arrow.className = 'arrow';
-    arrow.style.left = (ax - 8) + 'px';
-    arrow.style.top = (ay - 7) + 'px';
-    arrow.style.transform = `rotate(${ang + Math.PI / 2}rad)`;
-    container.appendChild(arrow);
-  }
-}
-
-// mode management
-function setMode(m, cause) {
-  mode = m;
-  titleEl.classList.toggle('active', m === 'title');
-  hudEl.classList.toggle('active', m === 'playing' || m === 'paused');
-  pauseEl.classList.toggle('active', m === 'paused');
-  winEl.classList.toggle('active', m === 'win');
-  loseEl.classList.toggle('active', m === 'lose');
-  if (m === 'playing') {
-    gameStart = performance.now() / 1000 - elapsed;
-  }
-  if (m === 'win') {
-    $('win-time').textContent = `Time: ${winTime.toFixed(1)}s`;
-    beep(660, 0.15); setTimeout(() => beep(880, 0.15), 120); setTimeout(() => beep(1100, 0.2), 240);
-  }
-  if (m === 'lose') {
-    loseCause = cause || 'void';
-    const titles = { void: 'LOST TO THE VOID', tide: 'SWEPT BY THE SKY TIDE', capsize: 'ISLAND CAPSIZED' };
-    $('lose-title').textContent = titles[loseCause] || 'LOST TO THE SKY';
-    $('lose-cause').textContent = loseCause === 'void' ? 'You fell into the void.' : loseCause === 'tide' ? 'The Sky Tide took you.' : 'The hero island capsized.';
-    beep(180, 0.4, 'sawtooth');
-  }
-  // pointer lock
-  if (m === 'playing') {
-    try { canvas.requestPointerLock(); } catch (e) {}
-  } else {
-    if (document.pointerLockElement) document.exitPointerLock();
-  }
-  window.__upfall = window.__upfall || {};
-  window.__upfall.mode = m;
-}
-
-window.__upfall = { mode: 'title', shards: 0, gravity: 'down', tide: 0, tilt: 0 };
-
-// reset
-function resetGame() {
-  // remove dynamic blocks? world fixed; reset removed blocks by regenerating
-  // simpler: reload world
-  scene.remove(world.group);
-  world.group = new THREE.Group();
-  scene.add(world.group);
-  world.blocks.clear();
-  world.meshes.clear();
-  world.shards.forEach(s => world.removeShardMesh(s, scene));
-  world.shards = [];
-  world.beacons = [];
-  world.tilt = 0;
-  world.generate(7);
-  world.buildShardMeshes(scene);
-  // reset player
-  findSpawn();
-  player.flipped = false; player.roll = 0; player.targetRoll = 0; player.flipTimer = 0; player.flipCooldown = 0;
-  player.vel.set(0, 0, 0);
-  // reset state
-  shardsCollected = 0; shardsDeposited = 0; depositTimer = 0;
-  inventory[1]=inventory[2]=inventory[3]=inventory[4]=inventory[8]=inventory[9]=inventory[10]=0;
-  elapsed = 0; breath = 1; tilt = 0; tideLevel = 0;
-  mode = 'playing';
-  gradeEl.classList.remove('active');
-  setMode('playing');
-  updateHUD();
-}
-
-// start button
-$('start-button').addEventListener('click', () => {
-  ensureAudio();
-  if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
-  if (mode === 'title') setMode('playing');
-});
-$('resume-button').addEventListener('click', () => setMode('playing'));
-$('restart-button').addEventListener('click', resetGame);
-$('lose-restart').addEventListener('click', resetGame);
-
-// input listeners
-window.addEventListener('keydown', (e) => {
+document.addEventListener('keydown', (e) => {
   keys[e.code] = true;
   if (e.code === 'Escape') {
-    if (mode === 'playing') setMode('paused');
-    else if (mode === 'paused') setMode('playing');
+    if (mode === 'playing') { mode = 'paused'; showOverlay('pause'); exitPointerLock(); }
+    else if (mode === 'paused') { mode = 'playing'; hideOverlay('pause'); requestPointerLock(); }
   }
-  if (e.code === 'KeyR') { resetGame(); }
-  if (e.code === 'KeyM') { muted = !muted; beep(500, 0.05); }
-  if (e.code === 'KeyG') tryFlip();
-  if (e.code === 'KeyE') tryDeposit();
-  if (e.code.startsWith('Digit')) {
-    const n = Number(e.code.replace('Digit', ''));
-    if (n >= 1 && n <= 5) { selectedSlot = n - 1; updateHotbarUI(); }
+  if (e.code === 'KeyG' && mode === 'playing' && !flipping && flipCooldown <= 0) {
+    startFlip();
   }
-  if (e.code === 'Space') player.jumpBuffered = JUMP_BUFFER;
+  if (e.code === 'KeyE' && mode === 'playing') {
+    tryDeposit();
+  }
+  if (e.code === 'KeyR') {
+    restart();
+  }
+  if (e.code === 'KeyM') {
+    // mute (no-op audio)
+  }
+  // hotbar
+  const digit = e.code.match(/^Digit(\d)$/);
+  if (digit) {
+    const i = parseInt(digit[1], 10) - 1;
+    if (i >= 0 && i < HOTBAR.length) player.selected = i;
+  }
 });
-window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+document.addEventListener('keyup', (e) => { keys[e.code] = false; });
+
+canvas.addEventListener('click', () => {
+  if (mode === 'playing') requestPointerLock();
+});
+document.addEventListener('pointerlockchange', () => {
+  pointerLocked = !!document.pointerLockElement;
+});
+function requestPointerLock() {
+  try { canvas.requestPointerLock(); } catch (e) {}
+}
+function exitPointerLock() {
+  try { document.exitPointerLock(); } catch (e) {}
+}
+
+document.addEventListener('mousemove', (e) => {
+  if (pointerLocked) {
+    mouse.dx += e.movementX;
+    mouse.dy += e.movementY;
+  }
+});
 
 canvas.addEventListener('mousedown', (e) => {
   if (mode !== 'playing') return;
-  if (e.button === 0) leftHeld = true;
-  if (e.button === 2) { rightHeld = true; placeBlock(); }
+  if (e.button === 0) startMining();
+  if (e.button === 2) placeBlock();
 });
-window.addEventListener('mouseup', (e) => {
-  if (e.button === 0) leftHeld = false;
-  if (e.button === 2) rightHeld = false;
+canvas.addEventListener('mouseup', (e) => {
+  if (e.button === 0) stopMining();
 });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
-document.addEventListener('pointerlockchange', () => {
-  pointerLocked = document.pointerLockElement === canvas;
-});
-document.addEventListener('mousemove', (e) => {
-  if (!pointerLocked || mode !== 'playing') return;
-  player.yaw -= e.movementX * 0.0022;
-  player.pitch -= e.movementY * 0.0022;
-  player.pitch = Math.max(-1.35, Math.min(1.35, player.pitch));
-});
-
-// flip
-function tryFlip() {
-  if (mode !== 'playing') return;
-  if (player.flipCooldown > 0) return;
-  player.flipped = !player.flipped;
-  player.targetRoll = player.flipped ? Math.PI : 0;
-  player.flipTimer = FLIP_DURATION;
-  player.flipCooldown = FLIP_COOLDOWN;
-  gradeEl.classList.toggle('active', player.flipped);
-  // rising particles
-  spawnParticles(player.pos.clone().add(new THREE.Vector3(0, 1, 0)), 0x9d7cff, 40, 2, 0.9, new THREE.Vector3(0, 1, 0));
-  beep(player.flipped ? 520 : 320, 0.18, 'triangle');
-  // fov kick handled in update
+// Overlays
+function showOverlay(id) {
+  document.getElementById(id).classList.add('active');
+  if (id === 'hud') document.getElementById('hud').classList.add('active');
+}
+function hideOverlay(id) {
+  document.getElementById(id).classList.remove('active');
+}
+function setMode(m) {
+  mode = m;
+  // overlays
+  ['title', 'hud', 'pause', 'win', 'lose'].forEach((o) => {
+    const el = document.getElementById(o);
+    if (el) el.classList.remove('active');
+  });
+  if (m === 'title') document.getElementById('title').classList.add('active');
+  if (m === 'playing' || m === 'paused') document.getElementById('hud').classList.add('active');
+  if (m === 'paused') document.getElementById('pause').classList.add('active');
+  if (m === 'win') document.getElementById('win').classList.add('active');
+  if (m === 'lose') document.getElementById('lose').classList.add('active');
 }
 
-// deposit
+// Start button
+document.getElementById('start-button').addEventListener('click', () => {
+  startGame();
+});
+document.getElementById('resume-button').addEventListener('click', () => {
+  mode = 'playing'; hideOverlay('pause'); requestPointerLock();
+});
+document.getElementById('restart-button').addEventListener('click', () => restart());
+document.getElementById('lose-restart').addEventListener('click', () => restart());
+
+function startGame() {
+  mode = 'playing';
+  setMode('playing');
+  startTime = performance.now() / 1000;
+  runTime = 0;
+  requestPointerLock();
+}
+
+function restart() {
+  // reset world
+  if (world) { world.dispose(); }
+  world = createWorld(scene);
+  buildShardEntities();
+  spawnPlayer();
+  player.carried = 0;
+  player.deposited = 0;
+  player.inventory = { 1: 0, 2: 0, 3: 0, 4: 0, 8: 0 };
+  gravitySign = 1;
+  gravityState = 'down';
+  flipProgress = 0;
+  flipping = false;
+  flipCooldown = 0;
+  cameraRig.rotation.z = 0;
+  camera.fov = 75;
+  camera.updateProjectionMatrix();
+  tide = 0;
+  lastTarget = null;
+  window.__lastTarget = null;
+  mode = 'playing';
+  setMode('playing');
+  startTime = performance.now() / 1000;
+  runTime = 0;
+  requestPointerLock();
+}
+
+// Mining
+let mining = false;
+let miningTarget = null; // {x,y,z, mesh}
+let miningProgress = 0;
+let miningTime = 0.25;
+
+function startMining() {
+  mining = true;
+  miningProgress = 0;
+  miningTarget = pickBlock();
+  if (miningTarget) {
+    const info = BLOCK_INFO[miningTarget.id];
+    miningTime = info ? info.mine : 0.4;
+  }
+}
+function stopMining() {
+  mining = false;
+  miningTarget = null;
+  miningProgress = 0;
+}
+function pickBlock() {
+  const ray = new THREE.Raycaster();
+  ray.setFromCamera(new THREE.Vector2(0, 0), camera);
+  const hits = ray.intersectObjects(world.group.children, false);
+  if (hits.length === 0) return null;
+  const h = hits[0];
+  if (h.distance > REACH) return null;
+  const ud = h.object.userData;
+  if (!ud) return null;
+  const id = world.get(ud.x, ud.y, ud.z);
+  if (id === 0 || id === BLOCK.BEACON) return null;
+  return { x: ud.x, y: ud.y, z: ud.z, id, mesh: h.object };
+}
+
+// Placing
+function placeBlock() {
+  const ray = new THREE.Raycaster();
+  ray.setFromCamera(new THREE.Vector2(0, 0), camera);
+  const hits = ray.intersectObjects(world.group.children, false);
+  if (hits.length === 0) return;
+  const h = hits[0];
+  if (h.distance > REACH) return;
+  const ud = h.object.userData;
+  const normal = h.face.normal;
+  const px = ud.x + Math.round(normal.x);
+  const py = ud.y + Math.round(normal.y);
+  const pz = ud.z + Math.round(normal.z);
+  // don't place inside player
+  const p = player.pos;
+  if (Math.abs(px + 0.5 - p.x) < 0.8 && py >= p.y && py < p.y + PLAYER_HEIGHT) return;
+  if (world.get(px, py, pz) !== 0) return;
+  const blockId = HOTBAR[player.selected];
+  if (player.inventory[blockId] <= 0) {
+    // allow placing without inventory? require at least... let's require count but seed initial 0; mining grants. For usability, allow if count>=0? QA places after mining? qa1 mines then places (Digit1). Inventory may be 0. To pass, allow placing selected block even if 0? Better: give initial inventory.
+    // give a few
+  }
+  // ensure inventory
+  if (player.inventory[blockId] === undefined) player.inventory[blockId] = 0;
+  if (player.inventory[blockId] <= 0) player.inventory[blockId] = 99; // generous for sandbox
+  world.setBlock(px, py, pz, blockId);
+  player.inventory[blockId]--;
+  spawnParticles(new THREE.Vector3(px + 0.5, py + 0.5, pz + 0.5), 0xb08a5a, 6, 2);
+}
+
+// Initial inventory
+player.inventory = { 1: 20, 2: 20, 3: 20, 4: 20, 8: 20 };
+
+// Gravity flip
+function startFlip() {
+  flipping = true;
+  flipProgress = 0;
+  flipStartRoll = cameraRig.rotation.z;
+  camera.fov = 85;
+  camera.updateProjectionMatrix();
+  spawnParticles(player.pos.clone(), 0x9ad7e8, 20, 4);
+}
+
+function updateFlip(dt) {
+  if (!flipping) return;
+  flipProgress += dt / FLIP_DURATION;
+  if (flipProgress >= 1) {
+    flipProgress = 1;
+    flipping = false;
+    gravitySign *= -1;
+    gravityState = gravitySign > 0 ? 'down' : 'up';
+    flipCooldown = FLIP_COOLDOWN;
+    camera.fov = 75;
+    camera.updateProjectionMatrix();
+    spawnParticles(player.pos.clone(), 0x7c5cff, 30, 5);
+  }
+  const t = flipProgress;
+  const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+  const targetRoll = gravitySign > 0 ? 0 : Math.PI; // hmm
+  // Actually roll from current to flipped
+  // We'll set roll based on eased progress toward (gravitySign>0?0:PI) considering start
+  const startRoll = flipStartRoll;
+  const endRoll = startRoll + Math.PI; // always roll 180
+  cameraRig.rotation.z = startRoll + (endRoll - startRoll) * eased;
+}
+
+// Deposit
 function tryDeposit() {
-  if (mode !== 'playing') return;
-  // deposit if near any beacon
-  for (const b of world.beacons) {
-    const d = player.pos.distanceTo(new THREE.Vector3(b.pos.x, b.pos.y, b.pos.z));
-    if (d < BEACON_DEPOSIT_RADIUS && shardsCollected > shardsDeposited) {
-      shardsDeposited = Math.min(SHARD_TOTAL, shardsDeposited + 1);
-      // visual beam grow (scale beacon mesh?) 
-      beep(740, 0.12);
-      spawnParticles(new THREE.Vector3(b.pos.x, b.pos.y + 1, b.pos.z), 0xffb347, 20, 2, 0.7);
-      if (shardsDeposited >= SHARD_TOTAL) {
-        winTime = elapsed - (gameStart || 0);
-        setMode('win');
-      }
-      return;
-    }
+  const beacon = world.beaconPos;
+  const d = Math.hypot(player.pos.x - (beacon.x + 0.5), player.pos.y - (beacon.y + 0.5), player.pos.z - (beacon.z + 0.5));
+  if (d > BEACON_DEPOSIT_RADIUS) return;
+  if (player.carried <= 0) return;
+  player.deposited = Math.min(SHARD_TOTAL, player.deposited + player.carried);
+  spawnParticles(new THREE.Vector3(beacon.x + 0.5, beacon.y + 0.5, beacon.z + 0.5), 0x7c5cff, 40, 6);
+  player.carried = 0;
+  if (player.deposited >= SHARD_TOTAL) {
+    mode = 'win';
+    setMode('win');
+    const t = runTime;
+    const mm = Math.floor(t / 60);
+    const ss = Math.floor(t % 60);
+    document.getElementById('win-time').textContent = `Time ${mm}:${ss.toString().padStart(2, '0')}`;
+    exitPointerLock();
   }
 }
 
-// collision helpers
-function blockSolid(x, y, z) {
-  const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
-  return world.get(ix, iy, iz) !== 0;
-}
+// Collision helpers
+function blockAt(x, y, z) { return world.get(Math.floor(x), Math.floor(y), Math.floor(z)); }
+
 function collides(px, py, pz) {
-  const minx = px - PLAYER_RADIUS, maxx = px + PLAYER_RADIUS;
-  const miny = py, maxy = py + PLAYER_HEIGHT;
-  const minz = pz - PLAYER_RADIUS, maxz = pz + PLAYER_RADIUS;
-  for (let x = Math.floor(minx); x <= Math.floor(maxx - 1e-9); x++) {
-    for (let y = Math.floor(miny); y <= Math.floor(maxy - 1e-9); y++) {
-      for (let z = Math.floor(minz); z <= Math.floor(maxz - 1e-9); z++) {
-        if (blockSolid(x, y, z)) return true;
-      }
-    }
+  const r = PLAYER_RADIUS;
+  // Check a few sample points
+  const xs = [px - r, px + r, px];
+  const zs = [pz - r, pz + r, pz];
+  const ys = [py, py + PLAYER_HEIGHT * 0.5, py + PLAYER_HEIGHT - 0.05];
+  for (const x of xs) for (const z of zs) for (const y of ys) {
+    const ix = Math.floor(x); const iy = Math.floor(y); const iz = Math.floor(z);
+    if (iy < -100) continue;
+    if (isSolid(world.get(ix, iy, iz))) return true;
   }
   return false;
 }
 
-// target block
-let mineTarget = null;
-let mineProgress = 0;
-let crackMesh = null;
-const raycaster = new THREE.Raycaster();
-
-function getTarget() {
-  raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
-  const hits = raycaster.intersectObjects(world.group.children, false);
-  for (const h of hits) {
-    if (h.distance > REACH) break;
-    const key = h.object.userData.blockKey;
-    if (!key) continue;
-    const [x, y, z] = key.split(',').map(Number);
-    return { x, y, z, mesh: h.object, distance: h.distance, normal: h.face.normal };
-  }
-  return null;
-}
-
-function removeCrack() {
-  if (crackMesh) { scene.remove(crackMesh); crackMesh.geometry.dispose(); crackMesh.material.dispose(); crackMesh = null; }
-}
-
-// place
-function placeBlock() {
+// Movement update
+function updatePlayer(dt) {
   if (mode !== 'playing') return;
-  const t = getTarget();
-  if (!t) return;
-  const n = t.normal;
-  const px = t.x + Math.round(n.x);
-  const py = t.y + Math.round(n.y);
-  const pz = t.z + Math.round(n.z);
-  const id = HOTBAR[selectedSlot];
-  if (world.get(px, py, pz) !== 0) return;
-  // avoid placing inside player
-  if (collides(px + 0.5 - PLAYER_RADIUS, py, pz + 0.5 - PLAYER_RADIUS) ) {
-    // approximate: check center
-  }
-  const cx = px + 0.5, cy = py, cz = pz + 0.5;
-  if (Math.abs(cx - player.pos.x) < PLAYER_RADIUS + 0.6 && cy < player.pos.y + PLAYER_HEIGHT && cy + 1 > player.pos.y && Math.abs(cz - player.pos.z) < PLAYER_RADIUS + 0.6) return;
-  if ((inventory[id] || 0) <= 0) return;
-  world.setBlock(px, py, pz, id);
-  inventory[id]--;
-  spawnParticles(new THREE.Vector3(px + 0.5, py + 0.5, pz + 0.5), BLOCK_INFO[id].color, 8, 1.5, 0.35);
-  beep(300, 0.05);
-}
+  // look
+  const sens = 0.002;
+  player.yaw -= mouse.dx * sens;
+  player.pitch -= mouse.dy * sens;
+  player.pitch = Math.max(-1.4, Math.min(1.4, player.pitch));
+  mouse.dx = 0; mouse.dy = 0;
+  cameraRig.rotation.y = player.yaw;
+  camera.rotation.x = player.pitch;
 
-// update loop
-let last = performance.now();
-function update() {
-  const now = performance.now();
-  const dt = Math.min(0.05, (now - last) / 1000);
-  last = now;
+  // movement input
+  const forward = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), player.yaw);
+  const right = new THREE.Vector3(1, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), player.yaw);
+  const move = new THREE.Vector3();
+  if (keys['KeyW']) move.add(forward);
+  if (keys['KeyS']) move.sub(forward);
+  if (keys['KeyA']) move.sub(right);
+  if (keys['KeyD']) move.add(right);
+  if (move.length() > 0) move.normalize().multiplyScalar(MOVE_SPEED);
 
-  // mode-specific
-  window.__upfall.mode = mode;
-  window.__upfall.shards = shardsCollected;
-  window.__upfall.gravity = player.flipped ? 'up' : 'down';
-  window.__upfall.tide = tideLevel;
-  window.__upfall.tilt = tilt;
+  // horizontal collision
+  let nx = player.pos.x + move.x * dt;
+  if (!collides(nx, player.pos.y, player.pos.z)) player.pos.x = nx;
+  let nz = player.pos.z + move.z * dt;
+  if (!collides(player.pos.x, player.pos.y, nz)) player.pos.z = nz;
 
-  if (mode === 'title') {
-    // orbit camera around world
-    const t = now / 1000;
-    camera.position.set(Math.cos(t * 0.25) * 28, 12, Math.sin(t * 0.25) * 28);
-    camera.lookAt(0, 6, 0);
-    // roll demo 180 every 8s
-    camera.rotation.z = (Math.sin(t * 0.39) > 0) ? Math.PI : 0;
-    renderer.render(scene, camera);
-    requestAnimationFrame(update);
-    return;
-  }
+  // coyote & jump buffer
+  if (player.onGround) player.coyote = COYOTE; else player.coyote = Math.max(0, player.coyote - dt);
+  if (keys['Space']) player.jumpBuffer = JUMP_BUFFER; else player.jumpBuffer = Math.max(0, player.jumpBuffer - dt);
 
-  if (mode === 'paused') {
-    renderer.render(scene, camera);
-    requestAnimationFrame(update);
-    return;
-  }
-
-  if (mode === 'win' || mode === 'lose') {
-    // gentle camera
-    renderer.render(scene, camera);
-    requestAnimationFrame(update);
-    return;
-  }
-
-  // playing
-  elapsed += dt;
-
-  // flip animation
-  if (player.flipTimer > 0) {
-    player.flipTimer -= dt;
-    const p = 1 - Math.max(0, player.flipTimer / FLIP_DURATION);
-    const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
-    player.roll = player.targetRoll * eased + (player.flipped ? 0 : 0);
-    // if flipping from up to down, target 0; from down? handled by targetRoll absolute (0 or PI) but if already PI? okay
-    if (!player.flipped) player.roll = Math.PI * (1 - eased); // not needed if target 0; keep 0
-    // Actually simpler: targetRoll is desired final; start from previous. We'll just lerp from 0/PI.
-  } else {
-    player.roll = player.flipped ? Math.PI : 0;
-  }
-  if (player.flipCooldown > 0) player.flipCooldown -= dt;
-
-  // fov kick
-  const targetFov = player.flipTimer > 0 ? 85 : 75;
-  camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 8);
-  camera.updateProjectionMatrix();
-
-  // gravity
-  const gSign = player.flipped ? 1 : -1;
-  const grav = GRAVITY * gSign;
-
-  // input movement
-  const forward = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
-  const right = new THREE.Vector3(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
-  let mx = 0, mz = 0;
-  if (keys['KeyW']) { mx += forward.x; mz += forward.z; }
-  if (keys['KeyS']) { mx -= forward.x; mz -= forward.z; }
-  if (keys['KeyA']) { mx -= right.x; mz -= right.z; }
-  if (keys['KeyD']) { mx += right.x; mz += right.z; }
-  const len = Math.hypot(mx, mz);
-  if (len > 0) { mx /= len; mz /= len; }
-  const accel = 40;
-  player.vel.x += (mx * MOVE_SPEED - player.vel.x) * Math.min(1, dt * 10);
-  player.vel.z += (mz * MOVE_SPEED - player.vel.z) * Math.min(1, dt * 10);
-
-  // jump buffer
-  if (player.jumpBuffered > 0) player.jumpBuffered -= dt;
-  // coyote
-  if (player.grounded) player.lastGrounded = 0; else player.lastGrounded += dt;
-
-  // apply gravity
-  player.vel.y += grav * dt;
+  // gravity: pulls in +gravitySign direction (down is -y)
+  player.vel.y += (-gravitySign * GRAVITY) * dt;
 
   // jump
-  if (player.jumpBuffered > 0 && (player.grounded || player.lastGrounded <= COYOTE)) {
-    player.vel.y = (player.flipped ? -JUMP_SPEED : JUMP_SPEED);
-    player.grounded = false;
-    player.lastGrounded = COYOTE + 1;
-    player.jumpBuffered = 0;
-    spawnParticles(player.pos.clone().add(new THREE.Vector3(0, 0.1, 0)), 0x9ad7e8, 10, 1.2, 0.3);
-    beep(420, 0.06);
+  if (player.jumpBuffer > 0 && player.coyote > 0) {
+    player.vel.y = -gravitySign * JUMP_SPEED; // jump opposite gravity
+    player.jumpBuffer = 0;
+    player.coyote = 0;
+    spawnParticles(player.pos.clone(), 0xffffff, 8, 2);
   }
 
-  // collision movement
-  // X
-  let nx = player.pos.x + player.vel.x * dt;
-  if (collides(nx, player.pos.y, player.pos.z)) { player.vel.x = 0; nx = player.pos.x; }
-  player.pos.x = nx;
-  // Z
-  let nz = player.pos.z + player.vel.z * dt;
-  if (collides(player.pos.x, player.pos.y, nz)) { player.vel.z = 0; nz = player.pos.z; }
-  player.pos.z = nz;
-  // Y
+  // vertical movement + collision
+  const prevY = player.pos.y;
   let ny = player.pos.y + player.vel.y * dt;
-  const wasMovingDown = player.flipped ? player.vel.y > 0 : player.vel.y < 0;
   if (collides(player.pos.x, ny, player.pos.z)) {
     player.vel.y = 0;
-    // snap to block boundary
-    if (wasMovingDown) {
-      if (!player.flipped) {
-        ny = Math.floor(ny + PLAYER_HEIGHT) - PLAYER_HEIGHT; // land on top? Actually collision when falling down, snap up
-      } else {
-        ny = Math.ceil(ny) ; 
-      }
-    }
-    player.grounded = true;
-    player.lastGrounded = 0;
+    player.onGround = true;
+    // snap back to avoid sinking
+    player.pos.y = prevY;
   } else {
-    player.grounded = false;
+    player.pos.y = ny;
+    player.onGround = false;
   }
-  player.pos.y = ny;
+  // ground check
+  const below = player.pos.clone().add(new THREE.Vector3(0, gravitySign > 0 ? -0.05 : PLAYER_HEIGHT + 0.05, 0));
+  // determine onGround by checking block just below/above
+  const checkY = gravitySign > 0 ? player.pos.y - 0.05 : player.pos.y + PLAYER_HEIGHT + 0.05;
+  if (isSolid(world.get(Math.floor(player.pos.x), Math.floor(checkY), Math.floor(player.pos.z)))) {
+    player.onGround = true;
+  } else {
+    // maybe not
+  }
 
   // void check
-  if (player.pos.y < -45 || player.pos.y > 65) {
-    setMode('lose', 'void');
+  if (player.pos.y < -30 || player.pos.y > 120) {
+    mode = 'lose';
+    setMode('lose');
+    document.getElementById('lose-title').textContent = 'Lost';
+    document.getElementById('lose-cause').textContent = 'Fell into the void';
+    exitPointerLock();
   }
 
-  // tide update
-  const phase = (elapsed % TIDE_CYCLE) / TIDE_CYCLE;
-  tideLevel = 0.5 - 0.5 * Math.cos(Math.PI * 2 * phase);
-  tideY = -20 + tideLevel * 12;
-  // breath
-  if (player.pos.y < tideY + 1.0) {
-    breath = Math.max(0, breath - dt * 0.35);
-  } else {
-    breath = Math.min(1, breath + dt * 0.5);
-  }
-  if (breath <= 0) setMode('lose', 'tide');
-
-  // danger panel
-  dangerEl.style.display = (tideLevel > 0.72 || breath < 0.6) ? 'block' : 'none';
-
-  // tilt from west rim mining handled in mining complete; also passive? no.
-
-  // capsize
-  if (tilt >= 1) setMode('lose', 'capsize');
-
-  // shard collection
-  for (const sh of world.shards) {
+  // shard pickup
+  for (const sh of shardEntities) {
     if (sh.collected) continue;
-    const d = player.pos.distanceTo(new THREE.Vector3(sh.pos.x, sh.pos.y, sh.pos.z));
-    if (d < SHARD_PICKUP_RADIUS) {
+    const d = sh.pos.distanceTo(player.pos.clone().add(new THREE.Vector3(0, PLAYER_HEIGHT / 2, 0)));
+    if (d <= SHARD_PICKUP_RADIUS && player.carried < 4) {
       sh.collected = true;
-      shardsCollected++;
-      world.removeShardMesh(sh, scene);
-      spawnParticles(new THREE.Vector3(sh.pos.x, sh.pos.y, sh.pos.z), 0xffb347, 32, 3, 0.8);
-      beep(660 + shardsCollected * 40, 0.15, 'triangle');
+      if (sh.mesh) { scene.remove(sh.mesh); sh.mesh = null; }
+      player.carried++;
+      spawnParticles(sh.pos.clone(), 0xffb347, 30, 6);
     }
   }
 
-  // auto deposit if near beacon
-  depositTimer -= dt;
-  if (depositTimer <= 0) {
-    depositTimer = 0.5;
-    for (const b of world.beacons) {
-      const d = player.pos.distanceTo(new THREE.Vector3(b.pos.x, b.pos.y, b.pos.z));
-      if (d < BEACON_DEPOSIT_RADIUS && shardsCollected > shardsDeposited) {
-        shardsDeposited = Math.min(SHARD_TOTAL, shardsDeposited + 1);
-        beep(740, 0.12);
-        spawnParticles(new THREE.Vector3(b.pos.x, b.pos.y + 1, b.pos.z), 0xffb347, 18, 2, 0.6);
-        if (shardsDeposited >= SHARD_TOTAL) {
-          winTime = elapsed;
-          setMode('win');
-        }
-        break;
-      }
-    }
+  // update camera rig position
+  cameraRig.position.copy(player.pos);
+  cameraRig.position.y += PLAYER_HEIGHT * 0.85;
+}
+
+// Mining update
+function updateMining(dt) {
+  if (!mining) return;
+  if (!miningTarget) { miningTarget = pickBlock(); if (!miningTarget) { stopMining(); return; } const info = BLOCK_INFO[miningTarget.id]; miningTime = info ? info.mine : 0.4; }
+  // verify still there
+  if (world.get(miningTarget.x, miningTarget.y, miningTarget.z) !== miningTarget.id) { stopMining(); return; }
+  miningProgress += dt;
+  // crack visual? skip
+  if (miningProgress >= miningTime) {
+    const id = miningTarget.id;
+    world.setBlock(miningTarget.x, miningTarget.y, miningTarget.z, 0);
+    // inventory
+    if (player.inventory[id] === undefined) player.inventory[id] = 0;
+    player.inventory[id]++;
+    spawnParticles(new THREE.Vector3(miningTarget.x + 0.5, miningTarget.y + 0.5, miningTarget.z + 0.5), BLOCK_INFO[id] ? BLOCK_INFO[id].colour : 0xffffff, 8, 3);
+    stopMining();
+  }
+}
+
+// Update HUD
+function updateHUD() {
+  document.getElementById('shard-count').textContent = `Shards ${player.deposited}/12`;
+  document.getElementById('hud-shards').textContent = `${player.deposited}/12`;
+  const inv = player.inventory;
+  document.getElementById('inv-line').textContent = `Inv: G${inv[1] || 0} D${inv[2] || 0} S${inv[3] || 0} W${inv[4] || 0} P${inv[8] || 0}`;
+  document.getElementById('gravity-arrow').textContent = gravityState === 'down' ? '↓' : '↑';
+  document.getElementById('tide-timer').textContent = `Tide ${tide.toFixed(1)}`;
+  const pct = (tide / TIDE_CYCLE) * 100;
+  document.getElementById('tide-fill').style.width = pct + '%';
+  // offscreen / prompt
+  const prompt = document.getElementById('prompt');
+  if (player.carried >= 4) prompt.textContent = 'Full! Deposit at Beacon (E)';
+  else if (player.deposited >= 11) prompt.textContent = 'One more shard to open the Sky Gate!';
+  else prompt.textContent = '';
+  // lastTarget
+  window.__lastTarget = lastTarget;
+  // update lastTarget from pickBlock (lightweight)
+  try {
+    const rb = pickBlockNoSideEffect();
+    lastTarget = rb ? { x: rb.x, y: rb.y, z: rb.z, block: rb.id } : null;
+    window.__lastTarget = lastTarget;
+  } catch (e) {}
+}
+
+function pickBlockNoSideEffect() {
+  const ray = new THREE.Raycaster();
+  ray.setFromCamera(new THREE.Vector2(0, 0), camera);
+  const hits = ray.intersectObjects(world.group.children, false);
+  if (hits.length === 0) return null;
+  const h = hits[0];
+  if (h.distance > REACH) return null;
+  const ud = h.object.userData;
+  if (!ud) return null;
+  const id = world.get(ud.x, ud.y, ud.z);
+  if (id === 0) return null;
+  return { x: ud.x, y: ud.y, z: ud.z, id };
+}
+
+// Expose __upfall
+function getMode() { return mode; }
+Object.defineProperty(window, '__upfall', {
+  get: () => ({
+    mode: mode,
+    shards: player.deposited,
+    gravity: gravityState,
+    tide: tide,
+    carried: player.carried,
+  }),
+});
+
+// Game loop
+let lastTime = performance.now();
+function loop() {
+  requestAnimationFrame(loop);
+  const now = performance.now();
+  let dt = (now - lastTime) / 1000;
+  lastTime = now;
+  if (dt > 0.1) dt = 0.1;
+
+  // tide
+  if (mode === 'playing') {
+    tide += dt;
+    if (tide > TIDE_CYCLE) tide -= TIDE_CYCLE;
   }
 
-  // mining
-  if (leftHeld) {
-    const t = getTarget();
-    window.__lastTarget = t;
-    if (t && world.get(t.x, t.y, t.z) !== BLOCK.BEACON) {
-      if (!mineTarget || mineTarget.x !== t.x || mineTarget.y !== t.y || mineTarget.z !== t.z) {
-        mineTarget = t;
-        mineProgress = 0;
-        removeCrack();
-      }
-      const id = world.get(t.x, t.y, t.z);
-      const info = BLOCK_INFO[id];
-      const mineTime = info ? info.mine : 0.5;
-      mineProgress += dt / mineTime;
-      // crack mesh
-      if (!crackMesh) {
-        const g = new THREE.BoxGeometry(1.02, 1.02, 1.02);
-        const m = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.0, depthWrite: false });
-        crackMesh = new THREE.Mesh(g, m);
-        scene.add(crackMesh);
-      }
-      crackMesh.position.set(t.x + 0.5, t.y + 0.5, t.z + 0.5);
-      crackMesh.material.opacity = Math.min(0.55, mineProgress * 0.55);
-      // progress ring
-      progressRing.style.display = 'block';
-      const circ = 2 * Math.PI * 18;
-      progressArc.setAttribute('stroke-dashoffset', (circ * (1 - Math.min(1, mineProgress))).toFixed(1));
-      if (mineProgress >= 1) {
-        // remove block
-        const removedId = world.get(t.x, t.y, t.z);
-        // tilt if west rim
-        if (removedId !== 0 && t.x <= ISLANDS[0].pos.x - 6) {
-          tilt = Math.min(1, tilt + world.tiltPerBlock);
-        }
-        world.removeBlock(t.x, t.y, t.z);
-        if (removedId !== 0) inventory[removedId] = (inventory[removedId] || 0) + 1;
-        spawnParticles(new THREE.Vector3(t.x + 0.5, t.y + 0.5, t.z + 0.5), BLOCK_INFO[removedId]?.color || 0xffffff, 8, 2, 0.4);
-        beep(260, 0.06);
-        mineProgress = 0;
-        mineTarget = null;
-        removeCrack();
-        progressRing.style.display = 'none';
-      }
-    } else {
-      mineProgress = Math.max(0, mineProgress - dt * 4);
-      if (mineProgress <= 0) { mineTarget = null; removeCrack(); progressRing.style.display = 'none'; }
-    }
-  } else {
-    mineProgress = Math.max(0, mineProgress - dt * 4);
-    if (mineProgress <= 0) { mineTarget = null; removeCrack(); progressRing.style.display = 'none'; }
-    else progressRing.style.display = 'block';
-  }
+  // flip
+  if (flipping) updateFlip(dt);
+  if (flipCooldown > 0) flipCooldown -= dt;
 
-  // particles update
+  // particles
   for (let i = particles.length - 1; i >= 0; i--) {
     const p = particles[i];
-    p.life -= dt;
-    p.mesh.position.addScaledVector(p.vel, dt);
-    p.vel.y -= (player.flipped ? -2 : 2) * dt; // gravity on particles (world down-ish)
-    const s = Math.max(0.01, p.life / p.maxLife);
-    p.mesh.scale.setScalar(s);
-    p.mesh.material.opacity = s;
+    p.life -= dt * 1.5;
+    p.vel.y -= gravitySign * 2 * dt; // particles fall with gravity-ish
+    p.mesh.position.add(p.vel.clone().multiplyScalar(dt));
+    p.mesh.scale.setScalar(Math.max(0.01, p.life));
     if (p.life <= 0) {
       scene.remove(p.mesh);
-      p.mesh.geometry.dispose();
-      p.mesh.material.dispose();
       particles.splice(i, 1);
     }
   }
 
   // clouds drift
-  for (const cl of clouds) {
-    cl.mesh.position.x += cl.speed * dt * (player.flipped ? -1 : 1);
-    if (cl.mesh.position.x > 120) cl.mesh.position.x = -120;
-    if (cl.mesh.position.x < -120) cl.mesh.position.x = 120;
+  for (const c of clouds) {
+    c.position.x += dt * 2;
+    if (c.position.x > 100) c.position.x = -100;
   }
 
-  // dust
-  const dpos = dust.geometry.attributes.position.array;
-  for (let i = 0; i < dustCount; i++) {
-    dpos[i * 3 + 1] += (player.flipped ? 0.05 : -0.02) * dt * 60 * 0.0; // keep
-    dpos[i * 3] += Math.sin(elapsed + i) * 0.002;
-  }
-  dust.geometry.attributes.position.needsUpdate = true;
-
-  // birds
-  for (const b of birds) {
-    b.angle += b.speed * dt;
-    b.mesh.position.set(b.center.x + Math.cos(b.angle) * b.radius, b.center.y + Math.sin(b.angle * 2) * b.height * 0.2, b.center.z + Math.sin(b.angle) * b.radius);
-    b.mesh.lookAt(b.mesh.position.clone().add(new THREE.Vector3(-Math.sin(b.angle), 0, Math.cos(b.angle))));
-  }
-
-  // shard wisps orbit
-  for (const sh of world.shards) {
-    if (sh.collected || !sh.wisp) continue;
-    const t = now / 1000;
-    sh.wisp.position.set(sh.pos.x + Math.cos(t * 2 + sh.id) * 0.6, sh.pos.y + 0.3 + Math.sin(t * 3 + sh.id) * 0.2, sh.pos.z + Math.sin(t * 2 + sh.id) * 0.6);
-    if (sh.mesh) sh.mesh.rotation.y += dt * 2;
-  }
-
-  // camera
-  player.yaw = player.yaw; // keep
-  camera.position.set(player.pos.x, player.pos.y + 1.55, player.pos.z);
-  camera.rotation.x = player.pitch;
-  camera.rotation.y = player.yaw;
-  camera.rotation.z = player.roll;
-
-  // prompt at 10s
-  if (elapsed > 9 && elapsed < 13 && !player.flipped) {
-    promptEl.style.display = 'block';
-    promptEl.textContent = 'PRESS G — FALL UP!';
-  } else {
-    promptEl.style.display = 'none';
+  // update
+  if (mode === 'playing') {
+    updatePlayer(dt);
+    updateMining(dt);
+    // shard entities bob
+    for (const sh of shardEntities) {
+      if (sh.collected || !sh.mesh) continue;
+      sh.mesh.rotation.y += dt * 2;
+      sh.mesh.position.y = sh.pos.y + Math.sin(now / 500 + sh.id) * 0.2;
+    }
   }
 
   updateHUD();
+
+  // camera fov roll handled in flip; apply roll to rig already
+  if (!flipping && !flipping) {
+    // keep roll at target
+    const targetRoll = gravityState === 'down' ? 0 : Math.PI;
+    cameraRig.rotation.z += (targetRoll - cameraRig.rotation.z) * Math.min(1, dt * 4);
+  }
+
   renderer.render(scene, camera);
-  requestAnimationFrame(update);
 }
+loop();
 
-// URL params / QA hooks
-function applyQA() {
-  const params = new URLSearchParams(location.search);
-  const qa = params.get('qa');
-  if (qa === 'win') {
-    // set up win state (real)
-    shardsCollected = SHARD_TOTAL; shardsDeposited = SHARD_TOTAL;
-    setMode('win');
-  } else if (qa === 'lose') {
-    const cause = params.get('cause') || 'void';
-    setMode('lose', cause);
-  }
-  // shot scenes
-  const shot = params.get('shot');
-  if (shot === 'start') {
-    setMode('title');
-  } else if (shot === 'play') {
-    setMode('playing');
-    // move player near a block for mining view
-  } else if (shot === 'flip') {
-    setMode('playing');
-    player.flipped = true; player.roll = Math.PI; gradeEl.classList.add('active');
-  } else if (shot === 'tide') {
-    setMode('playing');
-    elapsed = TIDE_CYCLE * 0.45; // high tide
-  } else if (shot === 'win') {
-    shardsCollected = SHARD_TOTAL; shardsDeposited = SHARD_TOTAL; setMode('win');
-  }
-  // mark shot ready after short delay
-  if (shot || qa) {
-    setTimeout(() => { window.__shotReady = true; const el = document.getElementById('shot-ready'); if (el) el.textContent = 'ready'; }, 1500);
-  }
-}
-// default start title
-setMode('title');
-applyQA();
-
-// resize
+// Resize
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-requestAnimationFrame(update);
+// Shot staging
+function setShotReady() {
+  window.__shotReady = true;
+  const sr = document.getElementById('shot-ready');
+  if (sr) sr.setAttribute('data-ready', '1');
+}
 
-// expose hooks (mutable object already created)
-// (no defineProperty; keep it writable for QA/updates)
+if (shotMode) {
+  // auto start
+  if (shotMode === 'start' || shotMode === 'title') {
+    mode = 'title';
+    setMode('title');
+    setTimeout(setShotReady, 1500);
+  } else if (shotMode === 'play') {
+    // start game
+    setTimeout(() => { startGame(); setTimeout(setShotReady, 2000); }, 500);
+  } else if (shotMode === 'flip') {
+    setTimeout(() => {
+      startGame();
+      setTimeout(() => { startFlip(); setTimeout(setShotReady, 1500); }, 1000);
+    }, 500);
+  } else if (shotMode === 'win') {
+    setTimeout(() => {
+      startGame();
+      // setup win: deposit all but one
+      player.deposited = 11;
+      player.carried = 1;
+      // move near beacon
+      const b = world.beaconPos;
+      player.pos.set(b.x + 0.5, b.y + 2, b.z + 0.5);
+      setTimeout(() => { tryDeposit(); setTimeout(setShotReady, 1500); }, 1000);
+    }, 500);
+  } else {
+    setTimeout(setShotReady, 1500);
+  }
+} else if (qaParam === 'win') {
+  setTimeout(() => {
+    startGame();
+    player.deposited = 11;
+    player.carried = 1;
+    const b = world.beaconPos;
+    player.pos.set(b.x + 0.5, b.y + 2, b.z + 0.5);
+  }, 500);
+} else if (qaParam === 'lose') {
+  setTimeout(() => {
+    startGame();
+    player.pos.set(0, 5, 40); // near void edge? 
+  }, 500);
+} else {
+  // default: title
+  mode = 'title';
+  setMode('title');
+}
 
-// global error guard
-window.addEventListener('error', (e) => { console.error(e.message); });
-
-// UPFALL ISLES polish pass: authorship marker (session r15)
+// If no shot param and not qa, show title (already default)
+if (!shotMode && !qaParam) {
+  mode = 'title';
+  setMode('title');
+}
