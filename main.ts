@@ -170,6 +170,42 @@ function validateScreenshotSizes(): void {
 
 validateScreenshotSizes();
 
+// Dimension check: every screenshot must be a real render no wider/taller than 1280 px on its
+// long side, so an oversized or upscaled render is refused here instead of at scoring time.
+function readImageDimensions(buf: Buffer): { width: number; height: number } | null {
+  if (buf.length >= 24 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+  }
+  if (buf.length >= 4 && buf[0] === 0xff && buf[1] === 0xd8) {
+    let i = 2;
+    while (i < buf.length - 9) {
+      if (buf[i] !== 0xff) { i++; continue; }
+      const marker = buf[i + 1];
+      if (marker === 0xc0 || marker === 0xc2) {
+        return { height: buf.readUInt16BE(i + 5), width: buf.readUInt16BE(i + 7) };
+      }
+      const segLen = buf.readUInt16BE(i + 2);
+      i += 2 + segLen;
+    }
+  }
+  return null;
+}
+
+function validateScreenshotDimensions(): void {
+  for (const rel of walk(join(out, 'screenshots'))) {
+    const buf = readFileSync(join(out, 'screenshots', rel));
+    const dims = readImageDimensions(buf);
+    if (!dims) fail(`screenshots/${rel}: not a readable PNG or JPEG`);
+    const longSide = Math.max(dims.width, dims.height);
+    if (longSide > 1280) {
+      fail(`screenshots/${rel} is ${dims.width}x${dims.height}, over the 1280-px long-side cap`);
+    }
+  }
+  console.log('screenshots: every render within the 1280-px long-side cap');
+}
+
+validateScreenshotDimensions();
+
 // Build the dossier twice from the staged tree and compare the two byte streams. buildDossier already
 // sorts paths and canonicalises its JSON, so this is a real assertion about the staged files (and a
 // cheap one: no timestamps, no directory-listing order, nothing about this machine reaches the bytes).
