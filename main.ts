@@ -108,6 +108,29 @@ for (const stale of ['game', 'screenshots']) rmSync(join(out, stale), { recursiv
 const gameDir = join(here, 'game');
 if (!existsSync(join(gameDir, 'index.html'))) fail('game/index.html is missing: there is no entry to hand in');
 const gameFiles = walk(gameDir);
+
+// Cap check on the source tree, before any staging: the scorer refuses an entry with more
+// than game_max_files files or more than game_max_bytes of game files, so a runaway build
+// (a stray bundle, a forgotten asset) is caught here instead of at hand-in.
+function validateGameCaps(files: string[]): void {
+  if (files.length > CAPS.game_max_files) {
+    fail(`game/ holds ${files.length} files, over the entry's ${CAPS.game_max_files}`);
+  }
+  let total = 0;
+  for (const rel of files) total += statSync(join(gameDir, rel)).size;
+  if (total > CAPS.game_max_bytes) {
+    fail(`game/ is ${total} bytes, over the entry's ${CAPS.game_max_bytes}`);
+  }
+  for (const rel of files) {
+    if (Buffer.byteLength(rel, 'utf8') > CAPS.game_path_max_bytes) {
+      fail(`game/${rel} is ${Buffer.byteLength(rel, 'utf8')} bytes, over the ${CAPS.game_path_max_bytes}-byte path cap`);
+    }
+  }
+  console.log(`game/: ${files.length} files, ${total} bytes, every path within the ${CAPS.game_path_max_bytes}-byte cap`);
+}
+
+validateGameCaps(gameFiles);
+
 for (const rel of gameFiles) {
   const ext = extname(rel).toLowerCase();
   if (!GAME_EXTENSIONS.has(ext)) fail(`game/${rel}: an entry ships source, assets and vendored *.min.js builds, not ${ext || 'extensionless files'}`);
