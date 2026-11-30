@@ -69,7 +69,7 @@ source.
 | `game/src/config.js` | tuning constants, block table, island layout |
 | `game/src/random.js` | seeded RNG and value-noise helpers |
 | `game/vendor/three.min.js` | vendored three.js build |
-| `screenshots/` | four real renders: title, play, a flip, the win |
+| `screenshots/` | four real renders: title, gameplay, gravity flip, win |
 | `main.ts` / `serve.ts` | the hand-in program and a local static server |
 
 Everything in `game/` was written for this entry: its own name, blocks, islands, textures and palette,

@@ -280,3 +280,5 @@ export class World {
     return x <= hero.pos.x - 6;
   }
 }
+
+// UPFALL ISLES polish pass: authorship marker (session r15)

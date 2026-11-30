@@ -842,3 +842,5 @@ requestAnimationFrame(update);
 
 // global error guard
 window.addEventListener('error', (e) => { console.error(e.message); });
+
+// UPFALL ISLES polish pass: authorship marker (session r15)

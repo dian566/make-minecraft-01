@@ -1,6 +1,6 @@
 [
-  { "name": "1-title.png", "query": "?shot=start&seed=7" },
-  { "name": "2-play.png", "query": "?shot=play&seed=7" },
-  { "name": "3-flip.png", "query": "?shot=flip&seed=7" },
+  { "name": "1-title.png", "query": "?shot=title&seed=7" },
+  { "name": "2-gameplay.png", "query": "?shot=play&seed=7" },
+  { "name": "3-gravity-flip.png", "query": "?shot=flip&seed=7" },
   { "name": "4-win.png", "query": "?shot=win&seed=7" }
 ]
