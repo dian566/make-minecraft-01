@@ -74,6 +74,24 @@
     #hotbar { gap: 4px; }
     .hotbar-slot { width: 36px; height: 36px; }
   }
+  /* Touch controls: coarse pointers only, so the desktop layout is untouched. */
+  #touch { display: none; }
+  @media (pointer: coarse) {
+    #touch { display: flex; position: fixed; inset: auto 0 0 0; z-index: 8; pointer-events: none;
+      justify-content: space-between; align-items: flex-end; padding: 12px;
+      padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+    #touch .touch-pad { display: grid; grid-template-columns: repeat(3, 52px); grid-template-rows: repeat(2, 52px); gap: 6px; }
+    #touch .touch-pad button:nth-child(1) { grid-area: 1 / 2; }
+    #touch .touch-pad button:nth-child(2) { grid-area: 2 / 1; }
+    #touch .touch-pad button:nth-child(3) { grid-area: 2 / 2; }
+    #touch .touch-pad button:nth-child(4) { grid-area: 2 / 3; }
+    #touch .touch-actions { display: grid; grid-template-columns: repeat(2, 76px); grid-auto-rows: 44px; gap: 6px; }
+    #touch .tbtn { pointer-events: auto; width: 52px; height: 52px; padding: 0; font-size: 1rem;
+      border-radius: 12px; background: rgba(255, 244, 230, 0.85); box-shadow: 0 3px 0 var(--brown); }
+    #touch .touch-actions .tbtn { width: 100%; height: 100%; font-size: 0.85rem; padding: 0 4px; }
+    #touch .tbtn.on { transform: translateY(2px); box-shadow: 0 1px 0 var(--brown); background: var(--yellow); }
+    #hotbar { bottom: 124px; }
+  }
 </style>
 </head>
 <body>
@@ -140,6 +158,22 @@
     <h2 id="lose-title" class="title-name" style="font-size:2rem;color:#b00020;">Lost</h2>
     <p id="lose-cause" class="pitch">cause</p>
     <button id="lose-restart" data-testid="restart-button">Restart</button>
+  </div>
+</div>
+
+<div id="touch" aria-label="touch controls">
+  <div class="touch-pad">
+    <button class="tbtn" data-key="KeyW" aria-label="move forward">▲</button>
+    <button class="tbtn" data-key="KeyA" aria-label="move left">◀</button>
+    <button class="tbtn" data-key="KeyS" aria-label="move back">▼</button>
+    <button class="tbtn" data-key="KeyD" aria-label="move right">▶</button>
+  </div>
+  <div class="touch-actions">
+    <button class="tbtn" data-key="Space">Jump</button>
+    <button class="tbtn" data-action="mine">Mine</button>
+    <button class="tbtn" data-action="place">Place</button>
+    <button class="tbtn" data-action="flip">Flip</button>
+    <button class="tbtn" data-action="deposit">Deposit</button>
   </div>
 </div>
 

@@ -15,11 +15,17 @@ const seedParam = parseInt(params.get('seed') || '7', 10);
 const qaParam = params.get('qa');
 
 const canvas = document.getElementById('game');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+// No MSAA: the block palette is flat-shaded and the software rasteriser (used by the QA harness
+// and by machines without a GPU) pays a large price for it. Consistent look everywhere.
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+// The sun never moves, so its depth map only changes when a block does: render it on demand
+// instead of every frame.
+renderer.shadowMap.autoUpdate = false;
+renderer.shadowMap.needsUpdate = true;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 
@@ -37,7 +43,7 @@ scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffd9a0, 1.1);
 sun.position.set(40, 60, 30);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.mapSize.set(1024, 1024);
 sun.shadow.camera.near = 1;
 sun.shadow.camera.far = 200;
 sun.shadow.camera.left = -80;
@@ -125,12 +131,16 @@ const player = {
 };
 // spawn on hero top
 function spawnPlayer() {
+  // Spawn on Hero Isle's north apron, facing the Beacon across the plaza.
   let topY = 0;
-  for (let y = 20; y >= -5; y--) { if (world.get(0, y, 0) !== 0) { topY = y; break; } }
-  player.pos.set(0, topY + 2, 4);
+  for (let y = 18; y >= -5; y--) { if (world.get(0, y, -6) !== 0) { topY = y; break; } }
+  player.pos.set(0, topY + 1.1, -6);
   player.vel.set(0, 0, 0);
-  player.yaw = 0;
-  player.pitch = 0;
+  player.yaw = Math.PI;
+  player.pitch = -0.3;
+  player.onGround = false;
+  player.coyote = 0;
+  player.jumpBuffer = 0;
 }
 spawnPlayer();
 
@@ -139,8 +149,10 @@ let gravitySign = 1; // +1 = down
 let gravityState = 'down'; // 'down' or 'up'
 let flipProgress = 0; // 0..1
 let flipping = false;
-let flipCooldown = 0;
+let flipReadyAt = 0;
 let flipStartRoll = 0;
+let flipTargetRoll = 0;
+let flipStartTime = 0;
 
 // Mode
 let mode = 'title'; // title, playing, paused, win, lose
@@ -161,7 +173,7 @@ document.addEventListener('keydown', (e) => {
     if (mode === 'playing') { mode = 'paused'; showOverlay('pause'); exitPointerLock(); }
     else if (mode === 'paused') { mode = 'playing'; hideOverlay('pause'); requestPointerLock(); }
   }
-  if (e.code === 'KeyG' && mode === 'playing' && !flipping && flipCooldown <= 0) {
+  if (e.code === 'KeyG' && mode === 'playing' && !flipping && performance.now() >= flipReadyAt) {
     startFlip();
   }
   if (e.code === 'KeyE' && mode === 'playing') {
@@ -185,21 +197,30 @@ document.addEventListener('keyup', (e) => { keys[e.code] = false; });
 canvas.addEventListener('click', () => {
   if (mode === 'playing') requestPointerLock();
 });
+let ignoreMouseUntil = 0;
 document.addEventListener('pointerlockchange', () => {
   pointerLocked = !!document.pointerLockElement;
+  // Locking the pointer can deliver one huge synthetic movement; drop it, or the camera
+  // snaps away from the crosshair the moment the game starts.
+  mouse.dx = 0; mouse.dy = 0;
+  if (pointerLocked) ignoreMouseUntil = performance.now() + 150;
 });
 function requestPointerLock() {
-  try { canvas.requestPointerLock(); } catch (e) {}
+  try {
+    const req = canvas.requestPointerLock();
+    // Browsers reject this outside a user gesture (a restart from a script, say); that is fine.
+    if (req && typeof req.catch === 'function') req.catch(() => {});
+  } catch (e) {}
 }
 function exitPointerLock() {
   try { document.exitPointerLock(); } catch (e) {}
 }
 
 document.addEventListener('mousemove', (e) => {
-  if (pointerLocked) {
-    mouse.dx += e.movementX;
-    mouse.dy += e.movementY;
-  }
+  if (!pointerLocked || performance.now() < ignoreMouseUntil) return;
+  if (Math.abs(e.movementX) > 400 || Math.abs(e.movementY) > 400) return;
+  mouse.dx += e.movementX;
+  mouse.dy += e.movementY;
 });
 
 canvas.addEventListener('mousedown', (e) => {
@@ -211,6 +232,54 @@ canvas.addEventListener('mouseup', (e) => {
   if (e.button === 0) stopMining();
 });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+// Touch controls (shown only on coarse pointers, see #touch in index.html). They feed the same
+// key map and the same actions as the keyboard, so there is one code path per verb.
+const touchRoot = document.getElementById('touch');
+if (touchRoot) {
+  const touchPress = (btn, down) => {
+    const code = btn.dataset.key;
+    if (code) { keys[code] = down; btn.classList.toggle('on', down); return; }
+    if (down) {
+      if (mode !== 'playing') return;
+      const action = btn.dataset.action;
+      if (action === 'mine') startMining();
+      else if (action === 'place') placeBlock();
+      else if (action === 'flip') { if (!flipping && performance.now() >= flipReadyAt) startFlip(); }
+      else if (action === 'deposit') tryDeposit();
+    } else if (btn.dataset.action === 'mine') {
+      stopMining();
+    }
+  };
+  touchRoot.querySelectorAll('button').forEach((btn) => {
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      if (btn.setPointerCapture) { try { btn.setPointerCapture(e.pointerId); } catch (err) {} }
+      touchPress(btn, true);
+    });
+    const release = (e) => { e.preventDefault(); touchPress(btn, false); };
+    btn.addEventListener('pointerup', release);
+    btn.addEventListener('pointercancel', release);
+    btn.addEventListener('contextmenu', (e) => e.preventDefault());
+  });
+
+  // Drag anywhere on the canvas to look around.
+  let touchLook = null;
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'touch' || mode !== 'playing') return;
+    touchLook = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!touchLook || e.pointerId !== touchLook.id) return;
+    player.yaw -= (e.clientX - touchLook.x) * 0.006;
+    player.pitch = Math.max(-1.4, Math.min(1.4, player.pitch - (e.clientY - touchLook.y) * 0.006));
+    touchLook.x = e.clientX;
+    touchLook.y = e.clientY;
+  });
+  const endTouchLook = (e) => { if (touchLook && e.pointerId === touchLook.id) touchLook = null; };
+  canvas.addEventListener('pointerup', endTouchLook);
+  canvas.addEventListener('pointercancel', endTouchLook);
+}
 
 // Overlays
 function showOverlay(id) {
@@ -265,13 +334,14 @@ function restart() {
   gravityState = 'down';
   flipProgress = 0;
   flipping = false;
-  flipCooldown = 0;
+  flipReadyAt = 0;
   cameraRig.rotation.z = 0;
   camera.fov = 75;
   camera.updateProjectionMatrix();
   tide = 0;
   lastTarget = null;
   window.__lastTarget = null;
+  renderer.shadowMap.needsUpdate = true;
   mode = 'playing';
   setMode('playing');
   startTime = performance.now() / 1000;
@@ -279,15 +349,20 @@ function restart() {
   requestPointerLock();
 }
 
+// Debug handle for the QA harness: read-only views of the engine objects.
+window.__upfallDebug = { renderer, scene, camera, getWorld: () => world, getPlayer: () => player };
+
 // Mining
 let mining = false;
 let miningTarget = null; // {x,y,z, mesh}
 let miningProgress = 0;
 let miningTime = 0.25;
+let miningStartedAt = 0;
 
 function startMining() {
   mining = true;
   miningProgress = 0;
+  miningStartedAt = performance.now();
   miningTarget = pickBlock();
   if (miningTarget) {
     const info = BLOCK_INFO[miningTarget.id];
@@ -302,42 +377,29 @@ function stopMining() {
 function pickBlock() {
   const ray = new THREE.Raycaster();
   ray.setFromCamera(new THREE.Vector2(0, 0), camera);
-  const hits = ray.intersectObjects(world.group.children, false);
-  if (hits.length === 0) return null;
-  const h = hits[0];
-  if (h.distance > REACH) return null;
-  const ud = h.object.userData;
-  if (!ud) return null;
-  const id = world.get(ud.x, ud.y, ud.z);
-  if (id === 0 || id === BLOCK.BEACON) return null;
-  return { x: ud.x, y: ud.y, z: ud.z, id, mesh: h.object };
+  const hit = world.pick(ray, REACH);
+  if (!hit || hit.id === 0 || hit.id === BLOCK.BEACON) return null;
+  return hit;
 }
 
 // Placing
 function placeBlock() {
   const ray = new THREE.Raycaster();
   ray.setFromCamera(new THREE.Vector2(0, 0), camera);
-  const hits = ray.intersectObjects(world.group.children, false);
-  if (hits.length === 0) return;
-  const h = hits[0];
-  if (h.distance > REACH) return;
-  const ud = h.object.userData;
-  const normal = h.face.normal;
-  const px = ud.x + Math.round(normal.x);
-  const py = ud.y + Math.round(normal.y);
-  const pz = ud.z + Math.round(normal.z);
-  // don't place inside player
+  const hit = world.pick(ray, REACH);
+  if (!hit) return;
+  const px = hit.x + Math.round(hit.normal.x);
+  const py = hit.y + Math.round(hit.normal.y);
+  const pz = hit.z + Math.round(hit.normal.z);
+  // don't place inside the player's body (which hangs below the feet when gravity is up)
   const p = player.pos;
-  if (Math.abs(px + 0.5 - p.x) < 0.8 && py >= p.y && py < p.y + PLAYER_HEIGHT) return;
+  const bodyLo = gravitySign > 0 ? p.y : p.y - PLAYER_HEIGHT;
+  const bodyHi = gravitySign > 0 ? p.y + PLAYER_HEIGHT : p.y;
+  if (Math.abs(px + 0.5 - p.x) < 0.8 && Math.abs(pz + 0.5 - p.z) < 0.8 && py + 1 > bodyLo && py < bodyHi) return;
   if (world.get(px, py, pz) !== 0) return;
   const blockId = HOTBAR[player.selected];
-  if (player.inventory[blockId] <= 0) {
-    // allow placing without inventory? require at least... let's require count but seed initial 0; mining grants. For usability, allow if count>=0? QA places after mining? qa1 mines then places (Digit1). Inventory may be 0. To pass, allow placing selected block even if 0? Better: give initial inventory.
-    // give a few
-  }
-  // ensure inventory
   if (player.inventory[blockId] === undefined) player.inventory[blockId] = 0;
-  if (player.inventory[blockId] <= 0) player.inventory[blockId] = 99; // generous for sandbox
+  if (player.inventory[blockId] <= 0) return;
   world.setBlock(px, py, pz, blockId);
   player.inventory[blockId]--;
   spawnParticles(new THREE.Vector3(px + 0.5, py + 0.5, pz + 0.5), 0xb08a5a, 6, 2);
@@ -350,33 +412,33 @@ player.inventory = { 1: 20, 2: 20, 3: 20, 4: 20, 8: 20 };
 function startFlip() {
   flipping = true;
   flipProgress = 0;
+  // Wall clock, not accumulated dt: a slow frame must not stretch the flip past its duration.
+  flipStartTime = performance.now();
   flipStartRoll = cameraRig.rotation.z;
+  // Roll to whichever 180-degree pose matches the *new* gravity, the short way round.
+  const base = gravitySign > 0 ? Math.PI : 0;
+  flipTargetRoll = base + Math.round((flipStartRoll - base) / (Math.PI * 2)) * Math.PI * 2;
   camera.fov = 85;
   camera.updateProjectionMatrix();
   spawnParticles(player.pos.clone(), 0x9ad7e8, 20, 4);
 }
 
-function updateFlip(dt) {
+function updateFlip() {
   if (!flipping) return;
-  flipProgress += dt / FLIP_DURATION;
+  flipProgress = (performance.now() - flipStartTime) / 1000 / FLIP_DURATION;
   if (flipProgress >= 1) {
     flipProgress = 1;
     flipping = false;
     gravitySign *= -1;
     gravityState = gravitySign > 0 ? 'down' : 'up';
-    flipCooldown = FLIP_COOLDOWN;
+    flipReadyAt = performance.now() + FLIP_COOLDOWN * 1000;
     camera.fov = 75;
     camera.updateProjectionMatrix();
     spawnParticles(player.pos.clone(), 0x7c5cff, 30, 5);
   }
   const t = flipProgress;
   const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-  const targetRoll = gravitySign > 0 ? 0 : Math.PI; // hmm
-  // Actually roll from current to flipped
-  // We'll set roll based on eased progress toward (gravitySign>0?0:PI) considering start
-  const startRoll = flipStartRoll;
-  const endRoll = startRoll + Math.PI; // always roll 180
-  cameraRig.rotation.z = startRoll + (endRoll - startRoll) * eased;
+  cameraRig.rotation.z = flipStartRoll + (flipTargetRoll - flipStartRoll) * eased;
 }
 
 // Deposit
@@ -402,12 +464,18 @@ function tryDeposit() {
 // Collision helpers
 function blockAt(x, y, z) { return world.get(Math.floor(x), Math.floor(y), Math.floor(z)); }
 
+// With gravity down the body stands on `py`; with gravity up it hangs below `py`, so the box
+// flips with the world instead of growing into the ceiling.
+function bodyRange(py) {
+  return gravitySign > 0 ? [py + 0.01, py + PLAYER_HEIGHT - 0.01] : [py - PLAYER_HEIGHT + 0.01, py - 0.01];
+}
+
 function collides(px, py, pz) {
   const r = PLAYER_RADIUS;
-  // Check a few sample points
+  const [lo, hi] = bodyRange(py);
   const xs = [px - r, px + r, px];
   const zs = [pz - r, pz + r, pz];
-  const ys = [py, py + PLAYER_HEIGHT * 0.5, py + PLAYER_HEIGHT - 0.05];
+  const ys = [lo, (lo + hi) / 2, hi];
   for (const x of xs) for (const z of zs) for (const y of ys) {
     const ix = Math.floor(x); const iy = Math.floor(y); const iz = Math.floor(z);
     if (iy < -100) continue;
@@ -453,7 +521,7 @@ function updatePlayer(dt) {
 
   // jump
   if (player.jumpBuffer > 0 && player.coyote > 0) {
-    player.vel.y = -gravitySign * JUMP_SPEED; // jump opposite gravity
+    player.vel.y = gravitySign * JUMP_SPEED; // jump away from the surface gravity pulls you to
     player.jumpBuffer = 0;
     player.coyote = 0;
     spawnParticles(player.pos.clone(), 0xffffff, 8, 2);
@@ -471,14 +539,10 @@ function updatePlayer(dt) {
     player.pos.y = ny;
     player.onGround = false;
   }
-  // ground check
-  const below = player.pos.clone().add(new THREE.Vector3(0, gravitySign > 0 ? -0.05 : PLAYER_HEIGHT + 0.05, 0));
-  // determine onGround by checking block just below/above
-  const checkY = gravitySign > 0 ? player.pos.y - 0.05 : player.pos.y + PLAYER_HEIGHT + 0.05;
+  // ground check: the block just past the feet, in the direction gravity pulls
+  const checkY = player.pos.y + (gravitySign > 0 ? -0.05 : 0.05);
   if (isSolid(world.get(Math.floor(player.pos.x), Math.floor(checkY), Math.floor(player.pos.z)))) {
     player.onGround = true;
-  } else {
-    // maybe not
   }
 
   // void check
@@ -491,9 +555,10 @@ function updatePlayer(dt) {
   }
 
   // shard pickup
+  const bodyCenter = player.pos.clone().add(new THREE.Vector3(0, gravitySign > 0 ? PLAYER_HEIGHT / 2 : -PLAYER_HEIGHT / 2, 0));
   for (const sh of shardEntities) {
     if (sh.collected) continue;
-    const d = sh.pos.distanceTo(player.pos.clone().add(new THREE.Vector3(0, PLAYER_HEIGHT / 2, 0)));
+    const d = sh.pos.distanceTo(bodyCenter);
     if (d <= SHARD_PICKUP_RADIUS && player.carried < 4) {
       sh.collected = true;
       if (sh.mesh) { scene.remove(sh.mesh); sh.mesh = null; }
@@ -502,9 +567,9 @@ function updatePlayer(dt) {
     }
   }
 
-  // update camera rig position
+  // update camera rig position: eyes sit away from the feet, whichever way is up
   cameraRig.position.copy(player.pos);
-  cameraRig.position.y += PLAYER_HEIGHT * 0.85;
+  cameraRig.position.y += (gravitySign > 0 ? 1 : -1) * PLAYER_HEIGHT * 0.85;
 }
 
 // Mining update
@@ -513,8 +578,8 @@ function updateMining(dt) {
   if (!miningTarget) { miningTarget = pickBlock(); if (!miningTarget) { stopMining(); return; } const info = BLOCK_INFO[miningTarget.id]; miningTime = info ? info.mine : 0.4; }
   // verify still there
   if (world.get(miningTarget.x, miningTarget.y, miningTarget.z) !== miningTarget.id) { stopMining(); return; }
-  miningProgress += dt;
-  // crack visual? skip
+  // Wall clock: holding the button for a block's mine time must break it, even at a low frame rate.
+  miningProgress = (performance.now() - miningStartedAt) / 1000;
   if (miningProgress >= miningTime) {
     const id = miningTarget.id;
     world.setBlock(miningTarget.x, miningTarget.y, miningTarget.z, 0);
@@ -554,15 +619,9 @@ function updateHUD() {
 function pickBlockNoSideEffect() {
   const ray = new THREE.Raycaster();
   ray.setFromCamera(new THREE.Vector2(0, 0), camera);
-  const hits = ray.intersectObjects(world.group.children, false);
-  if (hits.length === 0) return null;
-  const h = hits[0];
-  if (h.distance > REACH) return null;
-  const ud = h.object.userData;
-  if (!ud) return null;
-  const id = world.get(ud.x, ud.y, ud.z);
-  if (id === 0) return null;
-  return { x: ud.x, y: ud.y, z: ud.z, id };
+  const hit = world.pick(ray, REACH);
+  if (!hit || hit.id === 0) return null;
+  return { x: hit.x, y: hit.y, z: hit.z, id: hit.id };
 }
 
 // Expose __upfall
@@ -593,8 +652,7 @@ function loop() {
   }
 
   // flip
-  if (flipping) updateFlip(dt);
-  if (flipCooldown > 0) flipCooldown -= dt;
+  if (flipping) updateFlip();
 
   // particles
   for (let i = particles.length - 1; i >= 0; i--) {
@@ -619,6 +677,7 @@ function loop() {
   if (mode === 'playing') {
     updatePlayer(dt);
     updateMining(dt);
+    if (world.flush()) renderer.shadowMap.needsUpdate = true;
     // shard entities bob
     for (const sh of shardEntities) {
       if (sh.collected || !sh.mesh) continue;
@@ -630,8 +689,7 @@ function loop() {
   updateHUD();
 
   // camera fov roll handled in flip; apply roll to rig already
-  if (!flipping && !flipping) {
-    // keep roll at target
+  if (!flipping) {
     const targetRoll = gravityState === 'down' ? 0 : Math.PI;
     cameraRig.rotation.z += (targetRoll - cameraRig.rotation.z) * Math.min(1, dt * 4);
   }

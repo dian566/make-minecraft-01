@@ -91,7 +91,7 @@ export function createWorld(scene) {
    * touches air. Face order is recorded so a raycast hit can name the block it hit.
    */
   function flush() {
-    if (dirty.size === 0) return;
+    if (dirty.size === 0) return false;
     for (const key of dirty) {
       const ch = chunks.get(key);
       if (!ch) continue;
@@ -135,6 +135,7 @@ export function createWorld(scene) {
       }
     }
     dirty.clear();
+    return true;
   }
 
   /** Nearest block hit by a ray, resolved through the merged faces. */
@@ -213,12 +214,24 @@ export function createWorld(scene) {
       let ty = pos.y + height + 2;
       while (ty > pos.y && get(tx, ty, tz) === 0) ty--;
       if (get(tx, ty, tz) !== 0 && get(tx, ty + 1, tz) === 0) {
-        if (isl.id === 'hero' && Math.hypot(tx - pos.x, tz - pos.z) < 4) continue;
+        // Keep the spawn plaza and the Beacon approach clear of trunks.
+        if (isl.id === 'hero' && Math.hypot(tx - pos.x, tz - pos.z) < 7) continue;
         addTree(tx, ty + 1, tz, rng);
         placed++;
       }
     }
   });
+
+  // Spawn court north of the Beacon: no trunk or leaf may hang over the plaza the player
+  // arrives in, or the opening view is the inside of a canopy of leaves.
+  for (let x = -3; x <= 3; x++) {
+    for (let z = -9; z <= -3; z++) {
+      for (let y = 0; y <= 22; y++) {
+        const id = get(x, y, z);
+        if (id === BLOCK.LEAF || id === BLOCK.SKYWOOD) setBlock(x, y, z, 0);
+      }
+    }
+  }
 
   // Canopy: an inverted island floating directly above Hero Isle. Flipping at the spawn plaza
   // has to land on something — this is the underside you fall up onto, grass-side down.
@@ -246,6 +259,17 @@ export function createWorld(scene) {
   setBlock(beaconPos.x, beaconPos.y, beaconPos.z, BLOCK.BEACON);
   for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
     if (get(beaconPos.x + dx, heroTop, beaconPos.z + dz) === 0) setBlock(beaconPos.x + dx, heroTop, beaconPos.z + dz, BLOCK.PLANK);
+  }
+
+  // Spawn deck: a plank pier north of the Beacon, level with the plaza. The island falls away
+  // there, and standing on the slope made the opening frame a wall of dirt.
+  for (let x = -2; x <= 2; x++) {
+    for (let z = -8; z <= -3; z++) {
+      if (get(x, heroTop, z) === 0) setBlock(x, heroTop, z, BLOCK.PLANK);
+    }
+  }
+  for (const [px, pz] of [[-2, -8], [2, -8], [-2, -3], [2, -3]]) {
+    for (let y = heroTop - 1; y > heroTop - 6 && get(px, y, pz) === 0; y--) setBlock(px, y, pz, BLOCK.SKYWOOD);
   }
 
   // Twelve shards across the five islands, on the surface and clear of any block.
